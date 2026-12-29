@@ -1,0 +1,23 @@
+# Python virtual environment & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Personal runtime config, API keys & logs
+config.json
+*.log
+
+# Personal local notes
+PROGRESS.md
+可修改地方.txt
+
+# Excel temporary lock files
+~$*.xlsx
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
