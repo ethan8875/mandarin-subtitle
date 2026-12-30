@@ -131,7 +131,18 @@ class ChromeAudioCapture:
             if stdout is None:
                 break
 
+            active_pid = win.pid
+            last_pid_check = time.monotonic()
+
             while not self._stop_event.is_set():
+                # 定期檢查是否切換到不同 Chrome 設定檔/獨立視窗的直播，若是則自動無縫重連
+                now = time.monotonic()
+                if now - last_pid_check >= 2.5:
+                    last_pid_check = now
+                    cur_win = find_target_chrome_window()
+                    if cur_win is not None and cur_win.pid > 0 and cur_win.pid != active_pid:
+                        break
+
                 raw = stdout.read(chunk_bytes)
                 if not raw:
                     break

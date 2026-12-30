@@ -185,27 +185,40 @@ def main() -> int:
         if state["user_hidden"]:
             return
 
-        # 拖曳或滑鼠停在字幕上時不主動隱藏
-        if overlay._hovered or overlay._drag_offset is not None:
+        # 正在拖曳手把時不主動隱藏
+        if overlay._drag_offset is not None:
             return
 
-        # 檢查是否正在播影片（有新字幕且未超過無聲閒置時間）
+        watching_ok = (not config.hide_when_not_watching) or is_watching_stream_foreground(own_pid)
+        if not watching_ok:
+            # 切到 YouTube 首頁、其他分頁、或非直播視窗（例如遊戲）時「立刻」隱藏並清空殘留字幕
+            state["last_caption_at"] = 0.0
+            state["manual_show"] = False
+            if overlay.isVisible():
+                overlay.hide()
+            overlay.clear_captions()
+            return
+
+        # 滑鼠正停在字幕上時不因無聲倒數隱藏
+        if overlay._hovered:
+            return
+
+        # 停留在影片頁但影片暫停無聲超過 idle_hide_seconds 時自動消失
         idle_sec = max(2.0, float(config.idle_hide_seconds))
         has_recent_caption = (
             state["last_caption_at"] > 0.0
             and (time.monotonic() - state["last_caption_at"]) <= idle_sec
         )
-        watching_ok = (not config.hide_when_not_watching) or is_watching_stream_foreground(own_pid)
         active_caption = pipeline.is_running and (not pipeline.is_paused) and has_recent_caption
 
-        should_show = (state["manual_show"] and watching_ok) or (active_caption and watching_ok)
+        should_show = state["manual_show"] or active_caption
         if should_show and not overlay.isVisible():
             overlay.show()
         elif not should_show and overlay.isVisible():
             overlay.hide()
 
     track_timer = QTimer()
-    track_timer.setInterval(350)
+    track_timer.setInterval(200)
     track_timer.timeout.connect(on_track_tick)
     track_timer.start()
 

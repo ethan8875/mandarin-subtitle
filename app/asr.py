@@ -1,17 +1,26 @@
-"""Faster-Whisper GPU 日文語音辨識引擎（含防幻覺與歌回雜訊過濾）。"""
+"""多引擎語音辨識模組：支援 Faster-Whisper (large-v3-turbo / large-v3, CUDA FP16) 與 SenseVoice-Small (ONNX 多語超低延遲)。"""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import gc
 import os
 from pathlib import Path
 import re
 import sys
+import tarfile
 import time
-from dataclasses import dataclass
+import urllib.request
 
 import numpy as np
 
-# Whisper 在靜音、BGM 或歌聲時常見的日文幻覺字串
+from app.config import BASE_DIR
+
+SENSEVOICE_MODEL_DIR = BASE_DIR / "models" / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+SENSEVOICE_DOWNLOAD_URL = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2"
+)
+
 HALLUCINATION_EXACT = {
     "ご視聴ありがとうございました",
     "ご視聴ありがとうございました。",
@@ -33,6 +42,12 @@ HALLUCINATION_EXACT = {
     "お",
     "...",
     "。",
+    "Thank you.",
+    "Thank you for watching.",
+    "Thanks for watching.",
+    "Thanks for watching!",
+    "you",
+    "You",
 }
 
 HALLUCINATION_SUBSTRINGS = (
@@ -49,6 +64,8 @@ HALLUCINATION_SUBSTRINGS = (
 MUSIC_SYMBOL_RE = re.compile(r"[♪♫♬♩🎵🎶]")
 REPEAT_PHRASE_RE = re.compile(r"(.{2,10})\1{3,}")
 ONLY_PUNCT_RE = re.compile(r"^[\s/\\.,。、!！?？…・\-_~～]+$")
+SENSEVOICE_TAG_RE = re.compile(r"<\|[^|]+\|>")
+LANG_TAG_RE = re.compile(r"<\|(ja|en|zh|ko|yue)\|>")
 
 
 def register_cuda_dlls() -> None:
@@ -70,22 +87,12 @@ def register_cuda_dlls() -> None:
             os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
 
 
-@dataclass
-class ASRResult:
-    text: str
-    elapsed_ms: int
-    filtered: bool = False
-    avg_logprob: float = 0.0
-
-
 def _apply_soft_agc(audio_16k: np.ndarray, target_rms: float = 0.085) -> np.ndarray:
-    """輕量級自動增益正規化 (AGC)：提亮輕聲細語、防尖叫破音，且不產生降噪頻譜失真。"""
     if audio_16k.size == 0:
         return audio_16k
     rms = float(np.sqrt(np.mean(audio_16k * audio_16k)))
     if rms < 1e-4:
         return audio_16k
-    # 限制增益倍率在 0.4x ~ 4.5x，避免把純底噪放大
     gain = max(0.4, min(4.5, target_rms / rms))
     scaled = audio_16k * gain
     peak = float(np.max(np.abs(scaled)))
@@ -94,7 +101,48 @@ def _apply_soft_agc(audio_16k: np.ndarray, target_rms: float = 0.085) -> np.ndar
     return scaled.astype(np.float32, copy=False)
 
 
+def ensure_sensevoice_model() -> tuple[Path, Path]:
+    model_file = SENSEVOICE_MODEL_DIR / "model.int8.onnx"
+    tokens_file = SENSEVOICE_MODEL_DIR / "tokens.txt"
+    if model_file.exists() and tokens_file.exists():
+        return model_file, tokens_file
+
+    models_root = BASE_DIR / "models"
+    models_root.mkdir(parents=True, exist_ok=True)
+    archive_path = models_root / "sensevoice.tar.bz2"
+
+    urllib.request.urlretrieve(SENSEVOICE_DOWNLOAD_URL, str(archive_path))
+    try:
+        with tarfile.open(archive_path, "r:bz2") as tar:
+            tar.extractall(path=models_root)
+    finally:
+        archive_path.unlink(missing_ok=True)
+        # 刪除未使用的 894MB FP32 model.onnx 與範例音檔，僅保留 228MB int8 模型大幅瘦身
+        unused_fp32 = SENSEVOICE_MODEL_DIR / "model.onnx"
+        if unused_fp32.exists():
+            unused_fp32.unlink(missing_ok=True)
+        test_wavs = SENSEVOICE_MODEL_DIR / "test_wavs"
+        if test_wavs.exists():
+            for w in test_wavs.glob("*.wav"):
+                w.unlink(missing_ok=True)
+
+    if not model_file.exists() or not tokens_file.exists():
+        raise RuntimeError("SenseVoice 模型解壓失敗，找不到 model.int8.onnx 或 tokens.txt")
+    return model_file, tokens_file
+
+
+@dataclass
+class ASRResult:
+    text: str
+    elapsed_ms: int
+    filtered: bool = False
+    avg_logprob: float = 0.0
+    language: str = "ja"
+
+
 class WhisperASR:
+    """統一多引擎語音辨識：支援 large-v3-turbo、large-v3 (CUDA FP16) 與 sensevoice-small (ONNX 多語)。"""
+
     def __init__(
         self,
         model_name: str = "large-v3-turbo",
@@ -107,22 +155,38 @@ class WhisperASR:
         self.compute_type = compute_type
         self.filter_singing_hallucinations = filter_singing_hallucinations
         self._model = None
+        self._sv_recognizer = None
 
     def unload(self) -> None:
-        """釋放目前載入的 Whisper 模型與顯存，供熱切換模型使用。"""
         self._model = None
+        self._sv_recognizer = None
         gc.collect()
 
     def reload(self, new_model_name: str) -> None:
-        """安全卸載舊模型並載入新模型。"""
         self.unload()
         self.model_name = new_model_name
         self.load()
 
     def load(self) -> None:
+        if self.model_name == "sensevoice-small":
+            import sherpa_onnx
+
+            model_file, tokens_file = ensure_sensevoice_model()
+            self._sv_recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                model=str(model_file),
+                tokens=str(tokens_file),
+                language="auto",
+                use_itn=True,
+                num_threads=4,
+                provider="cpu",
+            )
+            self._model = None
+            return
+
         register_cuda_dlls()
         from faster_whisper import WhisperModel
 
+        self._sv_recognizer = None
         try:
             self._model = WhisperModel(
                 self.model_name,
@@ -130,7 +194,6 @@ class WhisperASR:
                 compute_type=self.compute_type,
             )
         except Exception:
-            # 若 CUDA 初始化失敗則自動降級到 CPU int8，避免整個工具崩潰
             self.device = "cpu"
             self.compute_type = "int8"
             self._model = WhisperModel(
@@ -145,11 +208,11 @@ class WhisperASR:
             return True
         if ONLY_PUNCT_RE.match(cleaned):
             return True
-        if no_speech_prob > 0.78:
+        if no_speech_prob > 0.94 or (no_speech_prob > 0.85 and avg_logprob < -0.85):
             return True
         if len(cleaned) == 1 and avg_logprob < -0.95:
             return True
-        if avg_logprob < -1.25 and len(cleaned) <= 12:
+        if avg_logprob < -1.35 and len(cleaned) <= 12:
             return True
         if cleaned in HALLUCINATION_EXACT:
             return True
@@ -168,47 +231,70 @@ class WhisperASR:
         audio_16k: np.ndarray,
         initial_prompt: str = "",
         hotwords: str = "",
-        fast_draft: bool = False,
+        fast_preview: bool = False,
+        language: str = "ja",
     ) -> ASRResult:
-        if self._model is None:
+        if self._model is None and self._sv_recognizer is None:
             self.load()
 
         t0 = time.perf_counter()
-        # 輕量 AGC 自動平衡音量（輕聲提亮、尖叫限幅）+ 前後各補 0.25 秒靜音緩衝
         norm_audio = _apply_soft_agc(audio_16k.astype(np.float32, copy=False))
+
+        # SenseVoice-Small (ONNX 多語超低延遲)
+        if self._sv_recognizer is not None:
+            pad = np.zeros(2400, dtype=np.float32)
+            padded = np.concatenate([pad, norm_audio, pad])
+            stream = self._sv_recognizer.create_stream()
+            stream.accept_waveform(16000, padded)
+            self._sv_recognizer.decode_stream(stream)
+            raw = stream.result.text or ""
+            m_lang = LANG_TAG_RE.search(raw)
+            lang = m_lang.group(1) if m_lang else (language if language in ("ja", "en") else "ja")
+            cleaned = SENSEVOICE_TAG_RE.sub("", raw).strip()
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            if self._is_hallucination(cleaned, 0.0, 0.0):
+                return ASRResult(text="", elapsed_ms=elapsed_ms, filtered=True, language=lang)
+            return ASRResult(text=cleaned, elapsed_ms=elapsed_ms, filtered=False, language=lang)
+
+        # Faster-Whisper (CUDA FP16)
         pad = np.zeros(4000, dtype=np.float32)
         padded_audio = np.concatenate([pad, norm_audio, pad])
 
-        # 文獻保護：anime-whisper 傳入 initial_prompt 會引發嚴重幻覺，自動強制設為 None
-        is_anime_whisper = "anime-whisper" in self.model_name.lower()
-        if is_anime_whisper:
-            full_prompt = None
-            eff_hotwords = None
-        else:
-            prompt_parts = ["日本語のライブ配信。"]
+        whisper_lang = language if language in ("ja", "en") else None
+        prompt_parts: list[str] = []
+        if whisper_lang == "en":
+            prompt_parts.append("English livestream.")
+            if initial_prompt.strip():
+                cleaned_hint = initial_prompt.strip().rstrip("。、,. ") + "."
+                prompt_parts.append(cleaned_hint)
+        elif whisper_lang == "ja":
+            prompt_parts.append("日本語のライブ配信。")
             if initial_prompt.strip():
                 cleaned_hint = initial_prompt.strip().rstrip("。、,. ") + "。"
                 prompt_parts.append(cleaned_hint)
-            full_prompt = " ".join(prompt_parts)
-            eff_hotwords = hotwords.strip() or None
+        elif initial_prompt.strip():
+            prompt_parts.append(initial_prompt.strip())
+        full_prompt = " ".join(prompt_parts) if prompt_parts else None
+        eff_hotwords = hotwords.strip() or None
 
-        segments, _ = self._model.transcribe(
+        segments, info = self._model.transcribe(
             padded_audio,
-            language="ja",
-            beam_size=1 if fast_draft else 3,
+            language=whisper_lang,
+            beam_size=1 if fast_preview else 5,
             best_of=1,
             patience=1.0,
-            temperature=0.0,
+            temperature=0.0 if fast_preview else (0.0, 0.2),
             repetition_penalty=1.10,
             no_repeat_ngram_size=3,
-            compression_ratio_threshold=2.2,
+            compression_ratio_threshold=2.4,
             vad_filter=False,
             condition_on_previous_text=False,
-            no_speech_threshold=0.72,
+            no_speech_threshold=0.90,
             initial_prompt=full_prompt,
             hotwords=eff_hotwords,
         )
 
+        detected_lang = whisper_lang or getattr(info, "language", "ja") or "ja"
         texts: list[str] = []
         logprobs: list[float] = []
         for seg in segments:
@@ -219,11 +305,13 @@ class WhisperASR:
             logprobs.append(float(seg.avg_logprob))
 
         elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        final_text = "".join(texts).strip()
+        joiner = " " if detected_lang == "en" else ""
+        final_text = joiner.join(texts).strip()
         mean_lp = sum(logprobs) / len(logprobs) if logprobs else 0.0
         return ASRResult(
             text=final_text,
             elapsed_ms=elapsed_ms,
             filtered=(not final_text),
             avg_logprob=mean_lp,
+            language=detected_lang,
         )

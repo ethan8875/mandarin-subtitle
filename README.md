@@ -1,29 +1,31 @@
-# LiveJP Caption — 日文直播全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v2.0.0`) — 日／英直播全地端即時翻譯懸浮字幕
 
-專為 Windows 使用者在 Chrome 觀看 **YouTube / Twitch** 日文直播（VTuber 雜談、遊戲實況等）打造的即時翻譯懸浮字幕桌面應用程式。
+專為 Windows 使用者在 Chrome 觀看 **YouTube / Twitch** 日文與英文直播（VTuber 雜談、遊戲實況等）打造的即時翻譯懸浮字幕桌面應用程式。
 
-支援 **100% 本機離線運行**（Faster-Whisper + Ollama），也可切換為 **雲端 API**（Gemini / OpenAI / Groq / DeepSeek / OpenRouter），開箱即用。
+支援 **100% 本機離線運行**（Faster-Whisper / SenseVoice-Small + Ollama），也可切換為 **雲端 API**（Gemini / OpenAI / Groq / DeepSeek / OpenRouter），開箱即用。
 
 ---
 
-## 主要特色
-* **只抓 Chrome 瀏覽器音訊**：透過 Windows 11 Process Loopback（`bin/chrome_audio.exe`），自動排除 Discord 語音與遊戲音效（亦可切換一般系統音訊）。
-* **高精度日文語音辨識**：採用 `faster-whisper`（CUDA FP16 加速），支援 `large-v3-turbo`、`large-v3`、`anime-whisper` 與 `kotoba-whisper`，執行中可直接熱切換模型。
-* **智慧翻譯與上下文修正**：支援本機 **Ollama**（JSON Schema 結構化串流輸出 + KV-Cache 優化）與**雲端 OpenAI-compatible API**；自動讀取 Chrome 分頁標題、記住前文脈絡，並可依後句語意自動修正前一句翻譯。
-* **極簡黑邊白字懸浮視窗**：
-  * 左上角 **3×3 九點拖曳手把**（滑鼠移入顯示，不干擾畫面）、右下角調寬度、`Ctrl + 滾輪` 縮放字體。
-  * 自動追蹤 Chrome 視窗（支援一般／劇院／全螢幕對齊），切換到非直播視窗或沒播影片時自動隱藏。
-  * 支援點擊穿透鎖定、日文漢字假名標音（Furigana）、多人連動說話者多色標示，以及 `.txt` / `.srt` 字幕匯出。
-* **多 Excel 自訂詞彙表**：將 `.xlsx` 放進 `glossary/` 資料夾即自動合併載入（內建 Hololive、VSPO、直播用語、VALORANT 與 LoL 術語與角色對照，並支援「語音辨識校正」工作表自動修錯字）。
+## v2.0.0 主要特色
+* **只抓 Chrome 瀏覽器音訊**：透過 Windows 11 Process Loopback（`bin/chrome_audio.exe`），自動排除 Discord 語音與遊戲音效，並支援 Chrome 視窗 PID 變動自動重連（亦可切換一般系統音訊）。
+* **多引擎語音辨識＋即時熱切換**：支援 `Whisper large-v3-turbo` / `large-v3`（CUDA FP16 高精度）與 `SenseVoice-Small`（ONNX CPU 超低延遲多語辨識），執行中可直接熱切換模型免重開。
+* **日／英辨識語言自動切換**：預設「自動」模式依 Chrome 直播標題與語音零耗時自動切換日文／英文辨識，亦可手動鎖定日文或英文。
+* **逐詞即時預覽＋半句段落即切即翻**：說話過程中每 0.45 秒即時更新原文預覽，講到自然半句／段落立即切出翻譯一次（不反覆重翻三次），切到下一句時若揭露前句有誤再原地自動修正。
+* **0.1 秒級純文字極速串流翻譯**：支援本機 **Ollama**（推薦純指令不思考模型 `qwen3:4b-instruct-2507-q4_K_M`，單句僅 ~0.1～0.18 秒）與**雲端 OpenAI-compatible API**，搭配最新優先佇列，絕不卡在舊句。
+* **極簡黑邊白字固定槽位懸浮視窗**：
+  * **固定槽位不跳動**：中文尚未翻出時保留空白位置，翻好直接原地填入，日文絕不往上頂跳。
+  * **全自動畫面版面偵測**：自動辨識 YouTube 一般模式（左影片＋右聊天室自動偏左對齊）、劇院模式與全螢幕，切離直播分頁或停播時瞬間自動隱藏清空。
+  * 左上角 **3×3 九點拖曳手把**、右下角調寬度、`Ctrl + 滾輪` 縮放字體、預設點擊穿透鎖定，並支援 `.txt` / `.srt` 雙語字幕匯出。
+* **多 Excel 自訂詞彙表＋讀音模糊校正**：將 `.xlsx` 放進 `glossary/` 資料夾即自動合併載入（內建 Hololive、VSPO 全員日文原名與直播用語），搭配 `pykakasi` 平假名讀音模糊校正自動修正人名同音錯字並保留敬稱。
 
 ---
 
 ## 系統需求
 * **作業系統**：Windows 10 / Windows 11（64-bit，僅擷取 Chrome 音訊需 Windows 10 2004+ / Windows 11）
 * **Python**：Python 3.11 或 3.12（建議安裝 Python 3.11）
-* **GPU（建議）**：NVIDIA 顯卡（支援 CUDA，無顯卡亦可自動降級 CPU 執行）
+* **GPU（建議）**：NVIDIA 顯卡（支援 CUDA，無顯卡亦可切換 `sensevoice-small` 以 CPU 流暢執行）
 * **翻譯後端（二選一）**：
-  * **本機免費離線**：安裝 [Ollama](https://ollama.com/) 並下載翻譯模型（例如 `ollama pull gemma3:12b` 或 `ollama pull qwen3:8b`）
+  * **本機免費離線**：安裝 [Ollama](https://ollama.com/) 並下載翻譯模型（推薦 `ollama pull qwen3:4b-instruct-2507-q4_K_M`）
   * **免裝 Ollama（雲端 API）**：準備 Gemini / Groq / OpenAI / OpenRouter 等 API Key
 
 ---
@@ -38,7 +40,7 @@ cd mandarin-subtitle
 ```
 
 ### 2. 一鍵安裝環境
-雙擊資料夾內的 **`setup.bat`**，腳本會自動建立 `.venv` 虛擬環境、安裝所有相依套件、產生預設詞彙表並編譯啟動檔。
+雙擊資料夾內的 **`setup.bat`**，腳本會自動建立 `.venv` 虛擬環境、安裝相依套件、下載預設模型、產生詞彙表並編譯啟動檔。
 
 ### 3. 啟動程式
 安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！（若使用本機 Ollama，請先確認 Ollama 正在背景運行。）

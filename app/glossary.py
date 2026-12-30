@@ -1,4 +1,4 @@
-"""Excel VTuber 詞彙表載入、日文辨識自動校正、Whisper Hotwords 與動態關鍵字檢索。"""
+"""Excel VTuber/遊戲詞彙表載入、平假名讀音模糊校正（自動保留ちゃん/くん/さん敬稱）與動態關鍵字檢索。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,6 +6,28 @@ from pathlib import Path
 import re
 
 import openpyxl
+
+_HONORIFICS = ("ちゃん", "くん", "さん", "たん", "さま", "様", "先輩", "氏")
+_KAKASI = None
+
+
+def _get_kakasi():
+    global _KAKASI
+    if _KAKASI is None:
+        try:
+            import pykakasi
+
+            _KAKASI = pykakasi.kakasi()
+        except Exception:
+            _KAKASI = False
+    return _KAKASI if _KAKASI is not False else None
+
+
+def _to_hiragana(text: str) -> str:
+    kks = _get_kakasi()
+    if kks is None or not text:
+        return text
+    return "".join(item.get("hira", item.get("orig", "")) for item in kks.convert(text))
 
 
 @dataclass(frozen=True)
@@ -20,8 +42,9 @@ class GlossaryEntry:
 class GlossaryManager:
     """
     自動掃描 glossary/ 資料夾內所有 .xlsx 檔案：
-    - 一般工作表（Hololive / VSPO / 直播與宅文化用語 / 自訂補充）：供翻譯動態對照 + Whisper hotwords。
-    - 含「校正」字樣的工作表（例如「語音辨識校正」）：直接把 Whisper 容易聽錯的日文原文校正為正確日文。
+    - 含「校正/修正」字樣的工作表：直接取代常見聽錯字。
+    - Hololive / VSPO 成員表：自動建立平假名讀音索引，即使 ASR 把漢字寫錯（例如「猫田つなちゃん」），
+      也能 <0.5ms 自動修成「猫汰つなちゃん」並完整保留敬稱（ちゃん/くん/さん/たん/様），不需在 Excel 窮舉敬稱。
     """
 
     def __init__(self, glossary_dir_or_file: str | Path) -> None:
@@ -29,8 +52,9 @@ class GlossaryManager:
         self.entries: list[GlossaryEntry] = []
         self.loaded_files: list[str] = []
         self._keyword_index: list[tuple[str, int]] = []
-        # (wrong_text, correct_jp) — 長詞優先取代
         self._jp_corrections: list[tuple[str, str]] = []
+        # (hiragana_reading, canonical_jp_name) — 僅收錄讀音 >= 4 字的成員全名，避免短詞誤改
+        self._phonetic_names: list[tuple[str, str]] = []
         self.load()
 
     def _iter_excel_files(self) -> list[Path]:
@@ -50,7 +74,9 @@ class GlossaryManager:
         self.loaded_files.clear()
         self._keyword_index.clear()
         self._jp_corrections.clear()
+        self._phonetic_names.clear()
         seen_corr: set[str] = set()
+        seen_phonetic: set[str] = set()
 
         for xlsx_path in self._iter_excel_files():
             try:
@@ -62,6 +88,7 @@ class GlossaryManager:
                 for sheet_name in wb.sheetnames:
                     ws = wb[sheet_name]
                     is_correction_sheet = ("校正" in sheet_name) or ("修正" in sheet_name)
+                    is_member_sheet = any(k in sheet_name.lower() for k in ("hololive", "vspo"))
                     for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
                         if row_idx == 1:
                             continue
@@ -97,6 +124,13 @@ class GlossaryManager:
                         )
                         self.entries.append(entry)
 
+                        # 自動為 Hololive / VSPO 成員建立平假名讀音索引（用於同音錯字自動校正）
+                        if is_member_sheet and src == target and not src.isascii():
+                            hira = _to_hiragana(src)
+                            if len(hira) >= 4 and hira not in seen_phonetic:
+                                seen_phonetic.add(hira)
+                                self._phonetic_names.append((hira, src))
+
                         for kw in {src, *aliases}:
                             norm = kw.lower().strip()
                             if len(norm) >= 1:
@@ -106,16 +140,68 @@ class GlossaryManager:
 
         self._keyword_index.sort(key=lambda x: len(x[0]), reverse=True)
         self._jp_corrections.sort(key=lambda x: len(x[0]), reverse=True)
+        self._phonetic_names.sort(key=lambda x: len(x[0]), reverse=True)
         return len(self.entries)
 
+    def _phonetic_correct_names(self, jp_text: str) -> str:
+        """透過平假名讀音比對修正同音異字成員名，並完整保留後方的 ちゃん/くん/さん/様 敬稱。"""
+        kks = _get_kakasi()
+        if kks is None or not self._phonetic_names or not jp_text:
+            return jp_text
+
+        tokens = kks.convert(jp_text)
+        if not tokens:
+            return jp_text
+
+        origs = [t.get("orig", "") for t in tokens]
+        hiras = [t.get("hira", t.get("orig", "")) for t in tokens]
+        n = len(tokens)
+        out: list[str] = []
+        i = 0
+
+        while i < n:
+            matched = False
+            # 最多合併連續 4 個 token 檢查是否與某成員全名讀音完全一致
+            acc_hira = ""
+            acc_orig = ""
+            max_end = min(n, i + 4)
+            for j in range(i, max_end):
+                acc_hira += hiras[j]
+                acc_orig += origs[j]
+                # 若結尾帶敬稱（例如「つなちゃん」被切在同一個 token），先拆開比對再把敬稱接回去
+                suffix = ""
+                core_hira = acc_hira
+                for hon in _HONORIFICS:
+                    hon_hira = _to_hiragana(hon)
+                    if core_hira.endswith(hon_hira) and len(core_hira) > len(hon_hira) + 3:
+                        core_hira = core_hira[: -len(hon_hira)]
+                        suffix = hon if acc_orig.endswith(hon) else hon_hira
+                        break
+
+                for name_hira, canonical in self._phonetic_names:
+                    if core_hira == name_hira:
+                        out.append(canonical + suffix)
+                        i = j + 1
+                        matched = True
+                        break
+                if matched:
+                    break
+
+            if not matched:
+                out.append(origs[i])
+                i += 1
+
+        return "".join(out)
+
     def correct_jp_text(self, jp_text: str) -> str:
-        """依「語音辨識校正」工作表自動修正 Whisper 辨識出的日文原文。"""
-        if not jp_text or not self._jp_corrections:
+        """先套用 Excel 明確校正表，再套用平假名讀音模糊校正（自動保留敬稱）。"""
+        if not jp_text:
             return jp_text
         out = jp_text
         for wrong, correct in self._jp_corrections:
             if wrong in out:
                 out = out.replace(wrong, correct)
+        out = self._phonetic_correct_names(out)
         return out
 
     def get_hotwords(self, title_hint: str = "", max_words: int = 8) -> str:
@@ -124,19 +210,14 @@ class GlossaryManager:
             return ""
         words: list[str] = []
         seen: set[str] = set()
-
-        # 先把直播標題命中的人名/詞條放最前面（含其主要別稱）
         if title_hint:
-            matched = self.match(title_hint, max_entries=8)
-            for e in matched:
+            for e in self.match(title_hint, max_entries=6):
                 for w in (e.source, *e.aliases[:2]):
                     if w not in seen and len(w) >= 2:
                         seen.add(w)
                         words.append(w)
                         if len(words) >= max_words:
                             return " ".join(words)
-
-        # 補上幾個最常見直播詞協助 Whisper 鎖定語境
         for fallback in ("スパチャ", "雑談", "歌枠", "コラボ", "ぶいすぽ", "ホロライブ"):
             if fallback not in seen and len(words) < max_words:
                 seen.add(fallback)

@@ -23,29 +23,29 @@ class OverlayProfile:
 
 @dataclass
 class AppConfig:
-    # 音訊與模式
+    # 音訊與斷句
     audio_mode: str = "chrome_only"  # "chrome_only" (自動) | "system" (指定裝置)
     audio_device_index: int | None = None
-    stream_mode: str = "talk_game"  # "talk_game" (雜談與遊戲) | "singing" (歌回)
     vad_threshold: float = 0.38
+    vad_silence_sec: float = 0.45  # 使用者可調斷句延遲 (0.20 ~ 1.00 秒)
+    filter_singing_hallucinations: bool = True
 
-    # Whisper ASR
+    # 語音辨識模型（large-v3-turbo / large-v3 / sensevoice-small）與辨識語言
     whisper_model: str = "large-v3-turbo"
+    asr_language: str = "auto"  # "auto" | "ja" | "en"
     whisper_device: str = "cuda"
     whisper_compute_type: str = "float16"
-    filter_singing_hallucinations: bool = True
 
     # 翻譯引擎（本機 Ollama 或 雲端 OpenAI-compatible API）
     translator_backend: str = "ollama"  # "ollama" | "cloud_api"
     ollama_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "gemma4:12b"
+    ollama_model: str = "qwen3:4b-instruct-2507-q4_K_M"
     cloud_api_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
     cloud_api_key: str = ""
     cloud_api_model: str = "gemini-2.5-flash"
-    context_sentences: int = 4
+    context_sentences: int = 2
     disable_thinking: bool = True
     retroactive_refine: bool = True
-    structured_json_output: bool = True
 
     # 詞彙表資料夾（自動載入內含的所有 .xlsx 檔案）
     glossary_dir: str = DEFAULT_GLOSSARY_DIR
@@ -54,18 +54,16 @@ class AppConfig:
     # 顯示模式與外觀
     display_mode: str = "both"  # "both" | "zh_only" | "jp_only"
     max_lines: int = 2
-    show_furigana: bool = False  # 日文漢字假名標音
-    enable_diarization: bool = False  # 多人連動說話者自動標示
     jp_color: str = "#F3F4F6"
     zh_color: str = "#FFFFFF"
     font_family: str = "Microsoft JhengHei UI"
-    click_through: bool = False
+    click_through: bool = True
 
-    # Chrome 自動追蹤、影片中央鎖定、非直播自動隱藏、自動啟動與無聲自動消失
+    # Chrome 自動追蹤、影片中央鎖定（自動偵測一般/劇院版面）、非直播立即自動隱藏
     auto_start: bool = True
-    idle_hide_seconds: float = 8.0
+    idle_hide_seconds: float = 4.0
     auto_track_chrome: bool = True
-    lock_video_bottom_center: bool = False
+    lock_video_bottom_center: bool = True
     hide_when_not_watching: bool = True
 
     windowed_profile: OverlayProfile = field(
@@ -85,7 +83,6 @@ class AppConfig:
     hotkey_toggle_lock: str = "Alt+L"
 
     def resolved_glossary_dir(self) -> Path:
-        """解析詞彙表資料夾路徑（永遠支援資料夾搬移）。"""
         p = Path(self.glossary_dir)
         if not p.is_absolute():
             return BASE_DIR / p
@@ -122,6 +119,8 @@ class AppConfig:
 
         valid_fields = {f.name for f in cls.__dataclass_fields__.values()}
         filtered = {k: v for k, v in raw.items() if k in valid_fields}
+        if filtered.get("ollama_model") == "qwen3:4b":
+            filtered["ollama_model"] = "qwen3:4b-instruct-2507-q4_K_M"
         cfg = cls(**filtered)
         if isinstance(win_raw, dict):
             p_fields = {f.name for f in OverlayProfile.__dataclass_fields__.values()}

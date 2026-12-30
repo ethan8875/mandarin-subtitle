@@ -1,6 +1,7 @@
 # Python virtual environment & bytecode
 .venv/
 venv/
+models/
 __pycache__/
 *.py[cod]
 *$py.class
@@ -11,6 +12,7 @@ config.json
 
 # Personal local notes
 PROGRESS.md
+研發歷程.md
 可修改地方.txt
 
 # Excel temporary lock files

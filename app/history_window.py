@@ -63,16 +63,15 @@ class HistoryWindow(QWidget):
     def add_record(self, item: CaptionItem) -> None:
         if not item.is_final:
             return
-        spk = f"[{item.speaker_tag}] " if item.speaker_tag else ""
         if item.is_refinement:
             for i, rec in enumerate(self._records):
                 if rec.id == item.id:
                     self._records[i] = item
                     break
-            self.text_edit.appendPlainText(f"[{item.timestamp}] 修正前句 → {spk}{item.zh}\n")
+            self.text_edit.appendPlainText(f"[{item.timestamp}] 修正前句 → {item.zh}\n")
         else:
             self._records.append(item)
-            block = f"[{item.timestamp}] {spk}{item.jp}"
+            block = f"[{item.timestamp}] {item.jp}"
             if item.zh:
                 block += f"\n    → {item.zh}"
             self.text_edit.appendPlainText(block + "\n")
@@ -94,8 +93,7 @@ class HistoryWindow(QWidget):
             return
         lines = []
         for item in self._records:
-            spk = f"[{item.speaker_tag}] " if item.speaker_tag else ""
-            lines.append(f"[{item.timestamp}] {spk}{item.jp}")
+            lines.append(f"[{item.timestamp}] {item.jp}")
             if item.zh:
                 lines.append(f"  {item.zh}")
         Path(path_str).write_text("\n".join(lines), encoding="utf-8")
@@ -135,8 +133,7 @@ class HistoryWindow(QWidget):
             start_s = float(parsed_secs[idx])
             end_s = float(parsed_secs[idx + 1]) if idx + 1 < len(parsed_secs) else start_s + 3.5
             end_s = min(start_s + 5.0, max(start_s + 1.5, end_s))
-            spk = f"[{item.speaker_tag}] " if item.speaker_tag else ""
-            text_lines = [f"{spk}{item.jp}"]
+            text_lines = [item.jp]
             if item.zh:
                 text_lines.append(item.zh)
             blocks.append(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import time
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
 from PySide6.QtGui import (
@@ -24,9 +25,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.config import AppConfig, OverlayProfile
-from app.furigana import add_furigana
 from app.pipeline import CaptionItem
-from app.window_tracker import TrackedWindowInfo
+from app.window_tracker import TrackedWindowInfo, detect_chrome_layout_mode
 
 user32 = ctypes.windll.user32
 GWL_EXSTYLE = -20
@@ -155,6 +155,8 @@ class OutlinedSubtitleWidget(QWidget):
 
         entries, _ = self._layout_entries(float(self.width()))
         for layout, font, color_hex, alpha, y_base, _ in entries:
+            if alpha <= 0.0:
+                continue
             fm = QFontMetricsF(font)
             ascent = fm.ascent()
             stroke_w = max(3.5, font.pixelSize() * 0.22)
@@ -177,7 +179,7 @@ class OutlinedSubtitleWidget(QWidget):
                 start = line.textStart()
                 length = line.textLength()
                 sub = text[start : start + length]
-                if not sub:
+                if not sub or not sub.strip():
                     continue
 
                 natural_w = line.naturalTextWidth()
@@ -204,6 +206,10 @@ class OverlayWindow(QWidget):
         self._last_tracked_win: TrackedWindowInfo | None = None
         self._internal_resize = False
         self._hovered = False
+        self._detected_layout: str = "standard"
+        self._pending_layout: str | None = None
+        self._pending_layout_hits: int = 0
+        self._last_layout_check: float = 0.0
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
@@ -286,6 +292,12 @@ class OverlayWindow(QWidget):
         if emit_signal:
             self.lock_toggled.emit(enabled)
 
+    def clear_captions(self) -> None:
+        """清除目前畫面上的殘留字幕（切離影片頁或首頁時呼叫）。"""
+        if self._items:
+            self._items.clear()
+            self._render_captions()
+
     def update_caption(self, item: CaptionItem) -> None:
         replaced = False
         for i, existing in enumerate(self._items):
@@ -306,19 +318,34 @@ class OverlayWindow(QWidget):
         target_w = max(280, prof.width)
 
         lines: list[tuple[str, int, bool, str, float]] = []
+        max_keep = max(1, min(3, self.config.max_lines))
         if not self._items:
             lines.append(("LiveJP Caption 已就緒", prof.jp_font_size, True, "#FFFFFF", 0.95))
+            if mode == "both":
+                lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
         else:
+            # 固定字幕槽位：缺額先以透明空白行佔位，且中文尚未翻出時保留空白高度，
+            # 讓日文與中文位置固定不動，中文出現時直接填進下方空位，絕不會把日文往上頂跳。
+            missing_slots = max(0, max_keep - len(self._items))
+            for _ in range(missing_slots):
+                if mode in ("both", "jp_only"):
+                    lines.append((" ", prof.jp_font_size, True, "#F3F4F6", 0.0))
+                if mode in ("both", "zh_only"):
+                    lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
+
             for idx, it in enumerate(self._items):
                 is_latest = idx == len(self._items) - 1
                 alpha = 1.0 if is_latest else 0.78
-                spk_prefix = f"[{it.speaker_tag}] " if it.speaker_tag else ""
-                zh_col = it.speaker_color if it.speaker_color else "#FFFFFF"
-                if mode in ("both", "jp_only") and it.jp:
-                    jp_display = add_furigana(it.jp) if self.config.show_furigana else it.jp
-                    lines.append((jp_display, prof.jp_font_size, True, "#F3F4F6", alpha))
-                if mode in ("both", "zh_only") and it.zh:
-                    lines.append((f"{spk_prefix}{it.zh}", prof.zh_font_size, True, zh_col, alpha))
+                if mode in ("both", "jp_only"):
+                    if it.jp:
+                        lines.append((it.jp, prof.jp_font_size, True, "#F3F4F6", alpha))
+                    else:
+                        lines.append((" ", prof.jp_font_size, True, "#F3F4F6", 0.0))
+                if mode in ("both", "zh_only"):
+                    if it.zh:
+                        lines.append((it.zh, prof.zh_font_size, True, "#FFFFFF", alpha))
+                    else:
+                        lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
 
         self._internal_resize = True
         try:
@@ -350,7 +377,44 @@ class OverlayWindow(QWidget):
         w_width = max(320, w_right - w_left)
         w_height = max(200, w_bottom - w_top)
 
-        target_w = min(max(280, prof.width), max(280, w_width - 24))
+        # 每 1.0 秒以 3 條 1px 橫線自動偵測一般模式（左影片+右聊天室）或劇院模式，連續 2 次一致才切換防抖
+        if self.config.lock_video_bottom_center and not win.is_fullscreen and w_width >= 1020:
+            now = time.monotonic()
+            if now - self._last_layout_check >= 1.0:
+                self._last_layout_check = now
+                detected = detect_chrome_layout_mode(win, dpr=dpr)
+                if detected is not None:
+                    if detected == self._detected_layout:
+                        self._pending_layout = None
+                        self._pending_layout_hits = 0
+                    else:
+                        if detected == self._pending_layout:
+                            self._pending_layout_hits += 1
+                            if self._pending_layout_hits >= 2:
+                                self._detected_layout = detected
+                                self._pending_layout = None
+                                self._pending_layout_hits = 0
+                        else:
+                            self._pending_layout = detected
+                            self._pending_layout_hits = 1
+
+        is_standard_with_chat = (
+            self.config.lock_video_bottom_center
+            and (not win.is_fullscreen)
+            and self._detected_layout == "standard"
+            and w_width >= 1020
+        )
+        if is_standard_with_chat:
+            # 一般模式（左邊影片 + 右邊聊天室）：扣除右側聊天室 ~430px，讓字幕寬度與中心精準貼合左側影片區
+            left_pad = 24
+            right_chat = 430
+            video_w = max(480, w_width - left_pad - right_chat)
+            max_allowed_w = max(280, video_w - 32)
+        else:
+            video_w = w_width
+            max_allowed_w = max(280, w_width - 24)
+
+        target_w = min(max(280, prof.width), max_allowed_w)
         if abs(self.width() - target_w) > 4 or mode_changed:
             self._internal_resize = True
             try:
@@ -360,16 +424,19 @@ class OverlayWindow(QWidget):
                 self._internal_resize = False
 
         if self.config.lock_video_bottom_center:
-            # 鎖定在影片中央下方（貼齊一般 YouTube 字幕與進度條附近的位置，不受舊拖曳高度影響）
-            center_x = w_left + w_width // 2
-            target_x = center_x - self.width() // 2
             if win.is_fullscreen:
+                center_x = w_left + w_width // 2
+                target_x = center_x - self.width() // 2
                 target_y = w_bottom - self.height() - 28
+            elif is_standard_with_chat:
+                center_x = w_left + 24 + video_w // 2
+                target_x = center_x - self.width() // 2
+                video_bottom = min(w_bottom - 36, w_top + 132 + int(video_w * 9.0 / 16.0))
+                target_y = video_bottom - self.height() - 12
             else:
-                if w_height > 500:
-                    video_bottom = w_top + int(w_height * 0.865)
-                else:
-                    video_bottom = w_bottom - 24
+                center_x = w_left + w_width // 2
+                target_x = center_x - self.width() // 2
+                video_bottom = w_top + int(w_height * 0.865) if w_height > 500 else w_bottom - 24
                 target_y = video_bottom - self.height() - 12
         else:
             center_x = w_left + int(w_width * prof.offset_x_ratio)

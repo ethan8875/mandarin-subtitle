@@ -23,7 +23,7 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-echo [1/4] Creating virtual environment (.venv)...
+echo [1/5] Creating virtual environment (.venv)...
 if not exist ".venv\Scripts\python.exe" (
     %PY_CMD% -m venv .venv
     if errorlevel 1 (
@@ -33,7 +33,7 @@ if not exist ".venv\Scripts\python.exe" (
     )
 )
 
-echo [2/4] Installing Python dependencies (this may take a few minutes)...
+echo [2/5] Installing Python dependencies (lightweight ONNX stack)...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 (
@@ -42,15 +42,20 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/4] Generating default Excel glossaries...
+echo [3/5] Pre-downloading SenseVoice-Small (multi-language) and Silero VAD models...
+".venv\Scripts\python.exe" -c "from app.asr import ensure_sensevoice_model; from app.vad import AdaptiveVADSegmenter; ensure_sensevoice_model(); AdaptiveVADSegmenter(); print('Models ready!')"
+if errorlevel 1 (
+    echo [ERROR] Failed to download ASR/VAD models.
+    pause
+    exit /b 1
+)
+
+echo [4/5] Generating default Excel glossary...
 if not exist "glossary\vtuber_glossary.xlsx" (
     ".venv\Scripts\python.exe" scripts\build_glossary.py
 )
-if not exist "glossary\game_lol_valorant.xlsx" (
-    ".venv\Scripts\python.exe" scripts\build_game_glossary.py
-)
 
-echo [4/4] Checking Windows native helpers...
+echo [5/5] Checking Windows native helpers...
 set "CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if exist "%CSC%" (
     if not exist "bin" mkdir bin
