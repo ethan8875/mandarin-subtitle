@@ -1,133 +1,450 @@
+"""Sumi-Studio (墨石播控) 控制與設定面板：Win11 無縫深色標題列、膠囊導覽、無框卡片與平滑開關。"""
+from __future__ import annotations
+
 import re
-from PySide6.QtCore import Signal
-from PySide6 import QtWidgets as W
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
+)
+
 from app.audio_capture import list_loopback_devices as ldev
 from app.config import BASE_DIR
+from app.theme import (
+    ACCENT, ACCENT_HOV, ACCENT_PRS, BD_CTRL, BD_HAIR, BD_HOVER, BG_CANVAS, BG_CARD,
+    BG_CTRL, BG_DEEP, BG_HOVER, BG_PRESS, FONT_MONO, FONT_UI, STOP_BG, STOP_HOV,
+    TXT_DIS, TXT_MUTED, TXT_ON_ACC, TXT_PRI, TXT_SEC,
+    SegmentedControl, SettingCard, StatusDot, ToggleSwitch, apply_win11_chrome, svg_icon,
+)
 from app.translator import list_ollama_models as lol
-_LP=re.compile(r"\s*\[Loopback\]\s*",re.I)
-L,G,F,H,V,CB,SP=W.QLabel,W.QGroupBox,W.QFormLayout,W.QHBoxLayout,W.QVBoxLayout,W.QComboBox,W.QSpinBox
+
+_LP = re.compile(r"\s*\[Loopback\]\s*", re.I)
+_TEL = re.compile(r"(ASR\s+\d+ms\s*\+\s*翻譯\s+\d+ms)")
+
 
 def _gd(fn):
-  def w(s,*a):
-    p,s._ld=s._ld,True
-    try: return fn(s,*a)
-    finally: s._ld=p
-  return w
+    def w(s, *a):
+        p, s._ld = s._ld, True
+        try:
+            return fn(s, *a)
+        finally:
+            s._ld = p
+    return w
 
-class AutoRefreshComboBox(CB):
-  def __init__(s,f,p=None): super().__init__(p); s._f=f
-  def showPopup(s): s._f(); super().showPopup()
 
-class SettingsWindow(W.QWidget):
-  start_stop_requested,pause_requested,config_updated=Signal(),Signal(),Signal()
-  open_history_requested,toggle_overlay_requested=Signal(),Signal()
-  def __init__(s,cfg):
-    super().__init__()
-    s.config,s._ld,s._b,s._ps=cfg,True,[],[]
-    s.setWindowTitle("LiveJP Caption — 控制與設定面板"); s.resize(510,490)
-    up,dn=((BASE_DIR/f"app/icons/arrow_{k}.svg").as_posix() for k in ("up","down"))
-    S,R,E,D,A,B,P,K,X="QAbstractSpinBox","QRadioButton::indicator","QComboBox,QLineEdit","border:1px solid ","border-radius:","background:","padding:","color:","font-weight:"
-    U,DW,T,C3,SC,Q,Z,RR,BT=f"{S}::up-",f"{S}::down-","QTabBar::tab","#4B5563","subcontrol-","QPushButton","border-","-right-radius:","button"
-    D3,TP,GB,HV=f"1px solid {C3}","QTabWidget::pane","QGroupBox",":hover"
-    s.setStyleSheet(f"""QWidget{{{B}#131620;{K}#E5E7EB;font-family:'Microsoft JhengHei UI';font-size:13px}}\
-{T},{E},{S},{R},#st{{{B}#1C2030}}{TP},{GB},#st{{{D}#2A3042;{A}6px}}{TP}{{{P}6px}}\
-{T}{{{K}#9CA3AF;{P}8px 18px;{Z}top-left-radius:6px;{Z}top{RR}6px;margin-right:2px}}{T}:selected{{{B}#2563EB;{K}#FFF;{X}600}}\
-{GB}{{margin-top:10px;{P}12px 10px 10px;{X}600;{K}#93C5FD}}{GB}::title{{{SC}origin:margin;left:10px;{P}0 4px}}\
-{E},{S}{{{A}5px;{K}#F9FAFB}}{E}{{{D}#374151;{P}5px 8px}}{S}{{{Z}{D3};{P}4px 24px 4px 8px;min-height:22px}}\
-{U}{BT},{DW}{BT}{{{SC}origin:border;width:22px;{B}#2D364D;{Z}left:{D3}}}{U}{BT}{{{SC}position:top right;{Z}bottom:{D3};{Z}top{RR}4px}}\
-{DW}{BT}{{{SC}position:bottom right;{Z}bottom{RR}4px}}{U}{BT}{HV},{DW}{BT}{HV}{{{B}#3B82F6}}\
-{U}arrow,{DW}arrow{{width:10px;height:10px}}{U}arrow{{image:url("{up}")}}{DW}arrow{{image:url("{dn}")}}\
-QRadioButton{{spacing:8px;{K}#F3F4F6}}{R}{{width:16px;height:16px;{A}9px;{Z}2px solid #9CA3AF}}{R}{HV}{{{Z}color:#60A5FA}}\
-{R}:checked{{{Z}color:#3B82F6;{B}qradialgradient(cx:.5,cy:.5,radius:.5,stop:0 #111827,stop:.42 #111827,stop:.48 #FFF,stop:1 #FFF)}}\
-{Q}{{{B}#2563EB;{K}#FFF;{Z}none;{A}6px;{P}7px 14px;{X}600}}{Q}{HV}{{{B}#1D4ED8}}\
-#s{{{B}#374151;{X}500}}#s{HV}{{{B}{C3}}}#d{{{B}#DC2626}}#d{HV}{{{B}#B91C1C}}#st{{{P}8px 10px;{K}#A7F3D0}}""")
-    rt=V(s); rt.setSpacing(10)
-    s._sl=st=L("狀態：尚未啟動"); st.setObjectName("st"); st.setWordWrap(True); rt.addWidget(st)
-    btns=H()
-    for t,o,en,cb in (("▶ 啟動即時字幕","",1,s.start_stop_requested),("⏸ 暫停","s",0,s.pause_requested),
-                      ("歷史紀錄","s",1,s.open_history_requested),("顯示/隱藏字幕","s",1,s.toggle_overlay_requested)):
-      b=W.QPushButton(t); b.clicked.connect(cb)
-      if o: b.setObjectName(o)
-      else: s._bs=b
-      if not en: b.setEnabled(False); s._bp=b
-      btns.addWidget(b)
-    rt.addLayout(btns)
-    tb=W.QTabWidget(); tb.addTab(s._ai(),"辨識與翻譯"); tb.addTab(s._dp(),"字幕外觀與追蹤"); rt.addWidget(tb)
-    tip=L(f"快捷鍵：  暫停/繼續 {cfg.hotkey_toggle_pause}  |  顯示/隱藏 {cfg.hotkey_toggle_hide}  |  鎖定/解鎖穿透 {cfg.hotkey_toggle_lock}")
-    tip.setStyleSheet("color:#9CA3AF;font-size:12px"); rt.addWidget(tip); s._ld=False
+class AutoRefreshComboBox(QComboBox):
+    def __init__(self, fn, parent=None) -> None:
+        super().__init__(parent)
+        self._f = fn
 
-  def _bn(s,sig,o,k,g): sig.connect(s._chg); s._b.append((o,k,g))
-  def _ar(s,fn): c=AutoRefreshComboBox(fn); c.currentIndexChanged.connect(s._chg); return c
-  def _grp(s,lay,t): g=G(t); fm=F(g); lay.addWidget(g); return fm
-  def _cb(s,spec,o,k):
-    c=CB()
-    for x in spec.split("|"): p=x.split(":"); c.addItem(p[0],p[-1])
-    c.setCurrentIndex(max(0,c.findData(getattr(o,k)))); s._bn(c.currentIndexChanged,o,k,c.currentData); return c
-  def _sp(s,lo,hi,o,k):
-    x=SP(); x.setRange(lo,hi); x.setValue(getattr(o,k)); s._bn(x.valueChanged,o,k,x.value); return x
+    def showPopup(self) -> None:
+        self._f()
+        super().showPopup()
 
-  def _ai(s):
-    w,c=W.QWidget(),s.config; lay=V(w); fm=s._grp(lay,"辨識與翻譯設定"); fm.setVerticalSpacing(14)
-    ra,rl=s.refresh_audio_devices,s.refresh_ollama_models; s._dev=s._ar(ra)
-    ds=W.QDoubleSpinBox(); ds.setRange(.2,1.); ds.setSingleStep(.05); ds.setDecimals(2); ds.setSuffix(" 秒"); ds.setValue(c.vad_silence_sec)
-    s._bn(ds.valueChanged,c,"vad_silence_sec",lambda:round(ds.value(),2))
-    for l,x in (("擷取音訊裝置：",s._dev),("語音辨識模型：",s._cb("large-v3-turbo|large-v3|sensevoice-small",c,"whisper_model")),
-                ("辨識語言：",s._cb("自動:auto|日文:ja|英文:en",c,"asr_language")),("上下文記憶句數：",s._sp(0,8,c,"context_sentences")),("斷句延遲：",ds)): fm.addRow(l,x)
-    br=H(); ro,s._rc,bg=W.QRadioButton("本機 Ollama"),W.QRadioButton("雲端 API"),W.QButtonGroup(s)
-    for r in (ro,s._rc): bg.addButton(r); br.addWidget(r)
-    (s._rc if c.translator_backend=="cloud_api" else ro).setChecked(True)
-    ro.toggled.connect(lambda:(s._sb(),s._chg())); br.addStretch(); fm.addRow("翻譯引擎：",br)
-    s._b.append((c,"translator_backend",lambda:"cloud_api" if s._rc.isChecked() else "ollama"))
-    s._co=s._ar(rl); lo=L("Ollama 翻譯模型："); fm.addRow(lo,s._co); s._ol=(lo,s._co); s._b.append((c,"ollama_model",s._co.currentText)); s._cl=[]
-    for lt,k,ph in (("API 網址：","cloud_api_url",""),("API Key：","cloud_api_key","填入 Gemini / OpenAI / Groq API Key"),("雲端模型：","cloud_api_model","")):
-      ed,lb=W.QLineEdit(getattr(c,k)),L(lt); s._bn(ed.textChanged,c,k,lambda e=ed:e.text().strip())
-      if ph: ed.setEchoMode(ed.EchoMode.Password); ed.setPlaceholderText(ph)
-      s._cl+=[lb,ed]; fm.addRow(lb,ed)
-    lay.addStretch(); ra(); rl(); s._sb(); return w
 
-  def _dp(s):
-    w,c=W.QWidget(),s.config; lay=V(w); fm=s._grp(lay,"字幕顯示與追蹤")
-    fm.addRow("顯示內容：",s._cb("雙語:both|僅繁體中文:zh_only|僅原文:jp_only",c,"display_mode"))
-    fm.addRow("同時保留句數：",s._sp(1,3,c,"max_lines")); cks=[]
-    for x in "自動追蹤 Chrome 視窗:auto_track_chrome|鎖定在影片中央下方:lock_video_bottom_center|切換到非直播視窗時自動隱藏字幕:hide_when_not_watching|鎖定字幕點擊穿透:click_through".split("|"):
-      t,k=x.split(":"); ck=W.QCheckBox(t); ck.setChecked(getattr(c,k)); s._bn(ck.stateChanged,c,k,ck.isChecked); fm.addRow("",ck); cks.append(ck)
-    s._lv,s._ct=cks[1],cks[3]; fp=s._grp(lay,"全螢幕與視窗模式字體與高度")
-    for ttl,pf,zlo,mhi in (("視窗模式：",c.windowed_profile,12,260),("全螢幕模式：",c.fullscreen_profile,14,300)):
-      r=H()
-      for l,lo,hi,k in (("中文",zlo,60,"zh_font_size"),("原文",10,44,"jp_font_size"),("距底部",0,mhi,"bottom_margin")):
-        sp=s._sp(lo,hi,pf,k); s._ps.append((sp,pf,k)); r.addWidget(L(l)); r.addWidget(sp)
-      fp.addRow(ttl,r)
-    lay.addStretch(); return w
+class SettingsWindow(QWidget):
+    start_stop_requested = Signal()
+    pause_requested = Signal()
+    config_updated = Signal()
+    open_history_requested = Signal()
+    toggle_overlay_requested = Signal()
 
-  @_gd
-  def refresh_audio_devices(s):
-    cb,c=s._dev,s.config; cb.clear(); cb.addItem("自動",("chrome_only",None)); sel=0
-    for i,d in enumerate(ldev(),1):
-      cb.addItem(_LP.sub("",d.name).strip(),("system",d.index))
-      if c.audio_mode=="system" and c.audio_device_index==d.index: sel=i
-    cb.setCurrentIndex(sel)
-  @_gd
-  def refresh_ollama_models(s):
-    cb,c=s._co,s.config; cb.clear(); inst=lol(c.ollama_url); cb.addItems(inst or [c.ollama_model])
-    if (i:=cb.findText(c.ollama_model))>=0: cb.setCurrentIndex(i)
-    elif inst: cb.setCurrentIndex(0); c.ollama_model=inst[0]
-  def set_running_state(s,run,paused=False):
-    b=s._bs; b.setText("■ 停止翻譯" if run else "▶ 啟動即時字幕"); b.setObjectName("d" if run else "")
-    s._bp.setEnabled(run); s._bp.setText("▶ 繼續" if run and paused else "⏸ 暫停")
-    st=b.style(); st.unpolish(b); st.polish(b)
-  def set_status(s,t): s._sl.setText(f"狀態：{t}")
-  @_gd
-  def set_click_through_checked(s,v): s._ct.setChecked(v)
-  @_gd
-  def sync_profiles_from_config(s):
-    s._lv.setChecked(s.config.lock_video_bottom_center)
-    for sp,pf,k in s._ps: sp.setValue(getattr(pf,k))
-  def _sb(s):
-    cl=s._rc.isChecked()
-    [w.setVisible(v) for ws,v in ((s._ol,not cl),(s._cl,cl)) for w in ws]
-  def _chg(s):
-    if s._ld: return
-    c=s.config
-    if isinstance(d:=s._dev.currentData(),tuple) and len(d)==2: c.audio_mode,c.audio_device_index=d
-    for o,k,g in s._b: setattr(o,k,g())
-    c.save(); s.config_updated.emit()
+    def __init__(self, cfg) -> None:
+        super().__init__()
+        self.config, self._ld, self._b, self._ps, self._dwm = cfg, True, [], [], False
+        self.setWindowTitle("LiveJP Caption — 控制與設定面板")
+        self.setMinimumSize(540, 560)
+        self.resize(580, 712)
+
+        up = (BASE_DIR / "app/icons/arrow_up.svg").as_posix()
+        dn = (BASE_DIR / "app/icons/arrow_down.svg").as_posix()
+        self.setStyleSheet(f"""
+            QWidget {{ background:{BG_CANVAS}; color:{TXT_PRI}; font-family:{FONT_UI}; font-size:13px; }}
+            QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; border:none; }}
+            QScrollBar:vertical {{ background:transparent; width:6px; margin:2px 0; }}
+            QScrollBar::handle:vertical {{ background:{BD_CTRL}; border-radius:3px; min-height:24px; }}
+            QScrollBar::handle:vertical:hover {{ background:{BD_HOVER}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height:0; }}
+            QFrame#header {{ background:{BG_CARD}; border-bottom:1px solid {BD_HAIR}; }}
+            QFrame#footer {{ background:{BG_CARD}; border-top:1px solid {BD_HAIR}; }}
+            QFrame#card {{ background:{BG_CARD}; border:1px solid {BD_HAIR}; border-radius:10px; }}
+            QFrame#sep {{ background:{BD_HAIR}; border:none; }}
+            QLabel {{ background:transparent; }}
+            QLabel#secHdr {{ color:{TXT_MUTED}; font-size:11px; font-weight:600; padding-left:4px; }}
+            QLabel#rowTitle {{ color:{TXT_PRI}; font-size:13px; font-weight:500; }}
+            QLabel#rowSub {{ color:{TXT_MUTED}; font-size:11px; }}
+            QLabel#stMain {{ color:{TXT_PRI}; font-size:13px; font-weight:600; }}
+            QLabel#stTel {{ color:{TXT_MUTED}; font-family:{FONT_MONO}; font-size:11px; }}
+            QLabel#kbd {{ background:{BG_CTRL}; color:{TXT_SEC}; border:1px solid {BD_CTRL}; border-bottom:2px solid {BG_DEEP};
+                          border-radius:4px; padding:1px 6px; font-family:{FONT_MONO}; font-size:11px; }}
+            QLabel#hkLbl {{ color:{TXT_MUTED}; font-size:11px; }}
+            QLabel#dimLbl {{ color:{TXT_SEC}; font-size:12px; }}
+            QComboBox, QLineEdit, QAbstractSpinBox {{
+                background:{BG_CTRL}; color:{TXT_PRI}; border:1px solid {BD_CTRL}; border-radius:7px;
+                padding:5px 10px; min-height:20px; selection-background-color:{ACCENT};
+            }}
+            QComboBox {{ padding-right:26px; }}
+            QComboBox:hover, QLineEdit:hover, QAbstractSpinBox:hover {{ border-color:{BD_HOVER}; background:{BG_HOVER}; }}
+            QComboBox:focus, QLineEdit:focus, QAbstractSpinBox:focus {{ border-color:{ACCENT_HOV}; }}
+            QComboBox::drop-down {{ border:none; width:24px; }}
+            QComboBox::down-arrow {{ image:url("{dn}"); width:12px; height:12px; }}
+            QComboBox QAbstractItemView {{
+                background:{BG_CARD}; color:{TXT_PRI}; border:1px solid {BD_CTRL}; border-radius:6px;
+                selection-background-color:{BG_HOVER}; selection-color:{TXT_PRI}; outline:0; padding:4px;
+            }}
+            QAbstractSpinBox {{ padding-right:24px; font-family:{FONT_MONO}; font-size:12px; }}
+            QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+                subcontrol-origin:border; width:20px; background:transparent; border-left:1px solid {BD_HAIR};
+            }}
+            QAbstractSpinBox::up-button {{ subcontrol-position:top right; border-top-right-radius:6px; }}
+            QAbstractSpinBox::down-button {{ subcontrol-position:bottom right; border-bottom-right-radius:6px; }}
+            QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background:{BG_HOVER}; }}
+            QAbstractSpinBox::up-arrow {{ image:url("{up}"); width:10px; height:10px; }}
+            QAbstractSpinBox::down-arrow {{ image:url("{dn}"); width:10px; height:10px; }}
+            QPushButton {{
+                background:{BG_CTRL}; color:{TXT_PRI}; border:1px solid {BD_CTRL}; border-radius:7px;
+                padding:6px 12px; font-weight:500;
+            }}
+            QPushButton:hover {{ background:{BG_HOVER}; border-color:{BD_HOVER}; }}
+            QPushButton:pressed {{ background:{BG_PRESS}; }}
+            QPushButton:disabled {{ color:{TXT_DIS}; border-color:{BD_HAIR}; background:{BG_CARD}; }}
+            QPushButton#primary {{ background:{ACCENT}; color:{TXT_ON_ACC}; border:1px solid {ACCENT_HOV}; font-weight:600; }}
+            QPushButton#primary:hover {{ background:{ACCENT_HOV}; }}
+            QPushButton#primary:pressed {{ background:{ACCENT_PRS}; }}
+            QPushButton#danger {{ background:{STOP_BG}; color:{TXT_ON_ACC}; border:1px solid {STOP_HOV}; font-weight:600; }}
+            QPushButton#danger:hover {{ background:{STOP_HOV}; }}
+            QPushButton#iconBtn {{ padding:6px 8px; }}
+        """)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_header())
+
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(20, 14, 20, 12)
+        bl.setSpacing(12)
+
+        self._nav = SegmentedControl([("辨識與翻譯", 0), ("字幕與追蹤", 1)], compact=False)
+        self._stack = QStackedWidget()
+        self._stack.addWidget(self._wrap_scroll(self._build_ai_page()))
+        self._stack.addWidget(self._wrap_scroll(self._build_display_page()))
+        self._nav.changed.connect(self._stack.setCurrentIndex)
+        bl.addWidget(self._nav)
+        bl.addWidget(self._stack, 1)
+        root.addWidget(body, 1)
+        root.addWidget(self._build_footer())
+        self._ld = False
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if not self._dwm:
+            self._dwm = True
+            apply_win11_chrome(self, caption=BG_CARD)
+
+    def _build_header(self) -> QFrame:
+        hdr = QFrame()
+        hdr.setObjectName("header")
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(20, 14, 20, 14)
+        hl.setSpacing(10)
+
+        self._dot = StatusDot()
+        hl.addWidget(self._dot, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        tl = QVBoxLayout()
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(2)
+        self._st_main = QLabel("待機中 · 就緒")
+        self._st_main.setObjectName("stMain")
+        self._st_tel = QLabel("尚未啟動即時字幕")
+        self._st_tel.setObjectName("stTel")
+        tl.addWidget(self._st_main)
+        tl.addWidget(self._st_tel)
+        hl.addLayout(tl, 1)
+
+        self._bs = QPushButton(" 啟動字幕")
+        self._bs.setObjectName("primary")
+        self._bs.setIcon(svg_icon("play", TXT_ON_ACC, 14))
+        self._bs.setIconSize(QSize(14, 14))
+        self._bs.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bs.clicked.connect(self.start_stop_requested)
+
+        self._bp = QPushButton()
+        self._bp.setObjectName("iconBtn")
+        self._bp.setIcon(svg_icon("pause", TXT_PRI, 15))
+        self._bp.setToolTip("暫停 / 繼續")
+        self._bp.setEnabled(False)
+        self._bp.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._bp.clicked.connect(self.pause_requested)
+
+        bh = QPushButton()
+        bh.setObjectName("iconBtn")
+        bh.setIcon(svg_icon("history", TXT_SEC, 15))
+        bh.setToolTip("開啟字幕歷史紀錄")
+        bh.setCursor(Qt.CursorShape.PointingHandCursor)
+        bh.clicked.connect(self.open_history_requested)
+
+        be = QPushButton()
+        be.setObjectName("iconBtn")
+        be.setIcon(svg_icon("eye", TXT_SEC, 15))
+        be.setToolTip("顯示 / 隱藏懸浮字幕")
+        be.setCursor(Qt.CursorShape.PointingHandCursor)
+        be.clicked.connect(self.toggle_overlay_requested)
+
+        for b in (self._bs, self._bp, bh, be):
+            b.setFixedHeight(32)
+            hl.addWidget(b)
+        return hdr
+
+    def _build_footer(self) -> QFrame:
+        ft = QFrame()
+        ft.setObjectName("footer")
+        fl = QHBoxLayout(ft)
+        fl.setContentsMargins(20, 9, 20, 9)
+        fl.setSpacing(14)
+        c = self.config
+        for key, lbl in ((c.hotkey_toggle_pause, "暫停/繼續"), (c.hotkey_toggle_hide, "顯隱字幕"), (c.hotkey_toggle_lock, "點擊穿透")):
+            item = QHBoxLayout()
+            item.setSpacing(6)
+            kb = QLabel(key)
+            kb.setObjectName("kbd")
+            tx = QLabel(lbl)
+            tx.setObjectName("hkLbl")
+            item.addWidget(kb)
+            item.addWidget(tx)
+            fl.addLayout(item)
+        fl.addStretch()
+        return ft
+
+    def _wrap_scroll(self, inner: QWidget) -> QScrollArea:
+        sc = QScrollArea()
+        sc.setWidgetResizable(True)
+        sc.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sc.setWidget(inner)
+        return sc
+
+    def _sec(self, lay: QVBoxLayout, text: str) -> SettingCard:
+        lb = QLabel(text)
+        lb.setObjectName("secHdr")
+        lay.addWidget(lb)
+        card = SettingCard()
+        lay.addWidget(card)
+        return card
+
+    def _bn(self, sig, o, k, g) -> None:
+        sig.connect(self._chg)
+        self._b.append((o, k, g))
+
+    def _sp(self, lo: int, hi: int, o, k: str, w: int = 76) -> QSpinBox:
+        x = QSpinBox()
+        x.setRange(lo, hi)
+        x.setFixedWidth(w)
+        x.setValue(getattr(o, k))
+        self._bn(x.valueChanged, o, k, x.value)
+        return x
+
+    def _seg(self, spec: str, o, k: str, width: int) -> SegmentedControl:
+        items = [(p[0], p[-1]) for p in (x.split(":") for x in spec.split("|"))]
+        sg = SegmentedControl(items, compact=True)
+        sg.setFixedWidth(width)
+        sg.set_data(getattr(o, k), emit=False)
+        self._bn(sg.changed, o, k, sg.current_data)
+        return sg
+
+    def _build_ai_page(self) -> QWidget:
+        w, c = QWidget(), self.config
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 2, 2, 4)
+        lay.setSpacing(8)
+
+        c1 = self._sec(lay, "語音辨識")
+        self._dev = AutoRefreshComboBox(self.refresh_audio_devices)
+        self._dev.setFixedWidth(244)
+        self._dev.currentIndexChanged.connect(self._chg)
+        c1.add_row("擷取音訊裝置", self._dev, "預設只抓 Chrome 直播音訊，排除遊戲與語音")
+
+        sg_m = self._seg("自動:auto|日文:kotoba-whisper|英文:distil-whisper|CPU:sensevoice-small", c, "whisper_model", 232)
+        c1.add_row("語音辨識模型", sg_m, "自動依直播語種切換特化模型")
+
+        c1.add_row("上下文記憶句數", self._sp(0, 8, c, "context_sentences"), "保留前幾句協助語氣連貫")
+
+        ds = QDoubleSpinBox()
+        ds.setRange(0.20, 1.00)
+        ds.setSingleStep(0.05)
+        ds.setDecimals(2)
+        ds.setSuffix(" 秒")
+        ds.setFixedWidth(92)
+        ds.setValue(c.vad_silence_sec)
+        self._bn(ds.valueChanged, c, "vad_silence_sec", lambda: round(ds.value(), 2))
+        c1.add_row("斷句靜音延遲", ds, "停頓多久後判定一句話結束")
+
+        lay.addSpacing(4)
+        self._tr_card = c2 = self._sec(lay, "翻譯引擎")
+        self._sg_bk = SegmentedControl([("本機 Ollama", "ollama"), ("雲端 API", "cloud_api")], compact=True)
+        self._sg_bk.setFixedWidth(196)
+        self._sg_bk.set_data(c.translator_backend, emit=False)
+        self._sg_bk.changed.connect(self._on_bk)
+        self._b.append((c, "translator_backend", self._sg_bk.current_data))
+        c2.add_row("執行後端", self._sg_bk)
+
+        self._co = AutoRefreshComboBox(self.refresh_ollama_models)
+        self._co.setFixedWidth(244)
+        self._co.currentIndexChanged.connect(self._chg)
+        self._b.append((c, "ollama_model", self._co.currentText))
+        self._row_ol = c2.add_row("Ollama 模型", self._co, "點開下拉自動重整本機模型清單")
+
+        self._rows_cl = []
+        for title, k, ph in (
+            ("API 網址", "cloud_api_url", ""),
+            ("API Key", "cloud_api_key", "填入 Gemini / OpenAI / Groq API Key"),
+            ("雲端模型", "cloud_api_model", ""),
+        ):
+            ed = QLineEdit(getattr(c, k))
+            ed.setFixedWidth(244)
+            ed.setCursorPosition(0)
+            if ph:
+                ed.setEchoMode(QLineEdit.EchoMode.Password)
+                ed.setPlaceholderText(ph)
+            self._bn(ed.textChanged, c, k, lambda e=ed: e.text().strip())
+            self._rows_cl.append(c2.add_row(title, ed))
+
+        lay.addStretch()
+        self.refresh_audio_devices()
+        self.refresh_ollama_models()
+        self._sync_backend()
+        return w
+
+    def _build_display_page(self) -> QWidget:
+        w, c = QWidget(), self.config
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 2, 2, 4)
+        lay.setSpacing(8)
+
+        c1 = self._sec(lay, "字幕顯示")
+        c1.add_row("顯示內容", self._seg("雙語:both|僅繁中:zh_only|僅原文:jp_only", c, "display_mode", 210))
+        c1.add_row("同時保留句數", self._sp(1, 3, c, "max_lines"), "畫面上同時顯示的字幕句數")
+
+        lay.addSpacing(4)
+        c2 = self._sec(lay, "視窗追蹤與互動")
+        toggles = []
+        for title, sub, k in (
+            ("自動追蹤 Chrome 視窗", "字幕自動跟隨直播視窗移動與縮放", "auto_track_chrome"),
+            ("鎖定在影片中央下方", "自動辨識一般／劇院／全螢幕並貼齊影片底部", "lock_video_bottom_center"),
+            ("切離直播視窗自動隱藏", "跳離影片頁、首頁或遊戲視窗時瞬間隱藏清空", "hide_when_not_watching"),
+            ("鎖定字幕點擊穿透", "開啟後滑鼠直接穿透至後方影片（Alt+L 切換）", "click_through"),
+        ):
+            sw = ToggleSwitch(getattr(c, k))
+            self._bn(sw.toggled, c, k, sw.isChecked)
+            c2.add_row(title, sw, sub, clickable_toggle=sw)
+            toggles.append(sw)
+        self._lv, self._ct = toggles[1], toggles[3]
+
+        lay.addSpacing(4)
+        c3 = self._sec(lay, "字體大小與底部留白")
+        for title, pf, zlo, mhi in (("視窗模式", c.windowed_profile, 12, 260), ("全螢幕模式", c.fullscreen_profile, 14, 300)):
+            box = QWidget()
+            box.setStyleSheet("background:transparent;")
+            rl = QHBoxLayout(box)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(6)
+            for lbl, lo, hi, k in (("中文", zlo, 60, "zh_font_size"), ("原文", 10, 44, "jp_font_size"), ("距底", 0, mhi, "bottom_margin")):
+                lb = QLabel(lbl)
+                lb.setObjectName("dimLbl")
+                sp = self._sp(lo, hi, pf, k, w=64)
+                self._ps.append((sp, pf, k))
+                rl.addWidget(lb)
+                rl.addWidget(sp)
+            c3.add_row(title, box)
+
+        lay.addStretch()
+        return w
+
+    @_gd
+    def refresh_audio_devices(self) -> None:
+        cb, c = self._dev, self.config
+        cb.clear()
+        cb.addItem("自動（僅 Chrome）", ("chrome_only", None))
+        sel = 0
+        for i, d in enumerate(ldev(), 1):
+            cb.addItem(_LP.sub("", d.name).strip(), ("system", d.index))
+            if c.audio_mode == "system" and c.audio_device_index == d.index:
+                sel = i
+        cb.setCurrentIndex(sel)
+
+    @_gd
+    def refresh_ollama_models(self) -> None:
+        cb, c = self._co, self.config
+        cb.clear()
+        inst = lol(c.ollama_url)
+        cb.addItems(inst or [c.ollama_model])
+        if (i := cb.findText(c.ollama_model)) >= 0:
+            cb.setCurrentIndex(i)
+        elif inst:
+            cb.setCurrentIndex(0)
+            c.ollama_model = inst[0]
+
+    def set_running_state(self, run: bool, paused: bool = False) -> None:
+        self._bs.setText(" 停止翻譯" if run else " 啟動字幕")
+        self._bs.setObjectName("danger" if run else "primary")
+        self._bs.setIcon(svg_icon("stop" if run else "play", TXT_ON_ACC, 14))
+        self._bp.setEnabled(run)
+        self._bp.setIcon(svg_icon("play" if (run and paused) else "pause", TXT_PRI, 15))
+        self._bp.setToolTip("繼續辨識" if (run and paused) else "暫停辨識")
+        self._dot.set_state("paused" if (run and paused) else ("live" if run else "idle"))
+        self._st_main.setText("已暫停" if (run and paused) else ("即時翻譯運行中" if run else "待機中 · 就緒"))
+        st = self._bs.style()
+        st.unpolish(self._bs)
+        st.polish(self._bs)
+
+    def set_status(self, text: str) -> None:
+        if any(k in text for k in ("失敗", "錯", "無:")):
+            self._dot.set_state("error")
+            self._st_main.setText("發生異常")
+            self._st_tel.setText(text)
+        elif (m := _TEL.search(text)):
+            self._dot.set_state("live")
+            self._st_main.setText("即時翻譯運行中")
+            self._st_tel.setText(m.group(1).replace(" + ", " · "))
+        elif "暫停" in text:
+            self._dot.set_state("paused")
+            self._st_main.setText("已暫停")
+            self._st_tel.setText("按 Alt+P 或上方按鈕繼續")
+        elif "停止" in text:
+            self._dot.set_state("idle")
+            self._st_main.setText("待機中 · 就緒")
+            self._st_tel.setText("已停止辨識")
+        else:
+            self._st_tel.setText(text)
+
+    @_gd
+    def set_click_through_checked(self, v: bool) -> None:
+        self._ct.setChecked(v)
+
+    @_gd
+    def sync_profiles_from_config(self) -> None:
+        self._lv.setChecked(self.config.lock_video_bottom_center)
+        for sp, pf, k in self._ps:
+            sp.setValue(getattr(pf, k))
+
+    def _sync_backend(self) -> None:
+        is_cl = self._sg_bk.current_data() == "cloud_api"
+        self._tr_card.set_row_visible(self._row_ol, not is_cl)
+        for r in self._rows_cl:
+            self._tr_card.set_row_visible(r, is_cl)
+
+    def _on_bk(self) -> None:
+        self._sync_backend()
+        self._chg()
+
+    def _chg(self) -> None:
+        if self._ld:
+            return
+        c = self.config
+        if isinstance(d := self._dev.currentData(), tuple) and len(d) == 2:
+            c.audio_mode, c.audio_device_index = d
+        for o, k, g in self._b:
+            setattr(o, k, g())
+        c.save()
+        self.config_updated.emit()

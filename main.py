@@ -13,7 +13,7 @@ def _acquire_single_instance_mutex():
   return h
 
 from PySide6.QtCore import QObject,QTimer,Signal
-from PySide6.QtGui import QAction,QColor as C,QIcon,QPainter,QPixmap
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication as App,QMenu,QSystemTrayIcon as Tray
 from app.asr import register_cuda_dlls
 from app.config import AppConfig
@@ -23,17 +23,11 @@ from app.hotkeys import GlobalHotkeyManager
 from app.overlay import OverlayWindow
 from app.pipeline import CaptionPipeline
 from app.settings_window import SettingsWindow
+from app.theme import create_brand_icon as _create_app_icon
 from app.window_tracker import clean_stream_title as ct,find_target_chrome_window as fw,is_watching_stream_foreground as wf
 
 class PipelineBridge(QObject):
   caption_received,status_received=Signal(object),Signal(str)
-
-def _create_app_icon():
-  px=QPixmap(64,64); px.fill(C(0,0,0,0))
-  p=QPainter(px); p.setRenderHint(QPainter.RenderHint.Antialiasing)
-  p.setBrush(C("#2563EB")); p.setPen(C("#93C5FD")); p.drawRoundedRect(4,4,56,56,14,14)
-  p.setPen(C("#FFF")); f=p.font(); f.setPointSize(22); f.setBold(True); p.setFont(f)
-  p.drawText(px.rect(),0x84,"訳"); p.end(); return QIcon(px)
 
 def main():
   mh=_acquire_single_instance_mutex()

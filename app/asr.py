@@ -5,7 +5,7 @@ import numpy as n
 from app.config import BASE_DIR
 _SN="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 _SVD,_SVU=BASE_DIR/"models"/_SN,f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{_SN}.tar.bz2"
-_M="faster-whisper-large-v3";_RP={"large-v3-turbo":f"mobiuslabsgmbh/{_M}-turbo","large-v3":f"Systran/{_M}"}
+_M="faster-whisper-large-v3";_RP={"kotoba-whisper":"kotoba-tech/kotoba-whisper-v2.0-faster","distil-whisper":"Systran/faster-distil-whisper-large-v3","large-v3-turbo":f"mobiuslabsgmbh/{_M}-turbo","large-v3":f"Systran/{_M}"}
 _HB={"ご覧いただきありがとうございました","ありがとうございました"}
 _HE=_HB|{x+"。" for x in _HB}|set("んあうえお。")|set("おやすみなさい|お疲れ様でした|字幕|字幕作成|...|Thank you.|Thank you for watching.|Thanks for watching.|Thanks for watching!|you|You".split("|"))
 _HS=tuple("ご視聴ありがとう|チャンネル登録|高評価|視聴いただきありがとう|字幕は|提供でお送りしました|Amara.org|Subtitles by".split("|"))
@@ -63,8 +63,11 @@ def _rdir(name):
  for d in (*(sorted(sn.iterdir(),reverse=True) if sn.is_dir() else ()),lc):
   if _ex(d/"model.bin",d/"tokenizer.json"):return d
  os.makedirs(lc,exist_ok=True);u=f"https://huggingface.co/{rp}/resolve/main/"
- for fn in "config.json model.bin tokenizer.json preprocessor_config.json".split():
+ for fn in "config.json model.bin tokenizer.json".split():
   if not (d:=lc/fn).exists():_dl(u+fn,d)
+ if not (d:=lc/"preprocessor_config.json").exists():
+  try:_dl(u+"preprocessor_config.json",d)
+  except Exception:pass
  for vf in "vocabulary.json","vocabulary.txt":
   if (lc/vf).exists():break
   try:_dl(u+vf,lc/vf);break
@@ -116,7 +119,7 @@ class WhisperASR:
  def unload(s):s._m=s._tk=s._sv=None;gc.collect()
  def reload(s,new_model_name):s.unload();s.model_name=new_model_name;s.load()
  def load(s):
-  if s.model_name=="sensevoice-small":s._sv=_SV(*ensure_sensevoice_model());s._m=s._tk=None;return
+  if s.model_name in ("auto","sensevoice-small"):s.model_name="sensevoice-small";s._sv=_SV(*ensure_sensevoice_model());s._m=s._tk=None;return
   register_cuda_dlls();import ctranslate2 as ct;from tokenizers import Tokenizer
   s._sv,s._sf=None,ct.StorageView.from_array;md=_rdir(s.model_name);pc=md/"preprocessor_config.json"
   s._nm=int(json.loads(pc.read_text()).get("feature_size",128)) if pc.exists() else 128

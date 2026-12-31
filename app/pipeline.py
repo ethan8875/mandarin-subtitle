@@ -27,7 +27,7 @@ class CaptionPipeline:
   s._lfi,s._ljp,s._pc,s._tit,s._dl,s._wu,s._last_final_jp_at=None,"",None,"",None,0.,("",0.)
   s._pm,s._pa,s._sig=None,False,(c.audio_mode,c.audio_device_index)
   s.vad=AdaptiveVADSegmenter("balanced",c.vad_threshold,c.vad_silence_sec)
-  s.asr=WhisperASR(c.whisper_model,c.whisper_device,c.whisper_compute_type,c.filter_singing_hallucinations)
+  s.asr=WhisperASR(s._resolve_target_model(),c.whisper_device,c.whisper_compute_type,c.filter_singing_hallucinations)
   s.translator=OllamaTranslator(c.translator_backend,c.ollama_url,c.ollama_model,c.cloud_api_url,c.cloud_api_key,c.cloud_api_model,glossary,c.context_sentences,c.disable_thinking,c.retroactive_refine)
   s.translator.glossary_enabled=c.glossary_enabled;s._cap=s._ath=s._lth=None
  @property
@@ -35,9 +35,14 @@ class CaptionPipeline:
  @property
  def is_paused(s):return s._pau
  def _st(s,p):s.on_status(f"{p} | {s.asr.model_name} | {s.translator.active_model_label}")
+ def _resolve_target_model(s):
+  m=s.config.whisper_model
+  return m if m!="auto" else ("kotoba-whisper" if s._dl=="ja" else "distil-whisper" if s._dl=="en" else "sensevoice-small")
  def set_auto_title(s,title):
-  if title and title!=s._tit:s._tit=s.translator.auto_title_hint=title;s._dl=detect_language_from_title(title)
- def _lang(s):return s.config.asr_language if s.config.asr_language in ("ja","en") else (s._dl if s._dl in ("ja","en") else "auto")
+  if not title or title==s._tit:return
+  s._tit=s.translator.auto_title_hint=title;s._dl=detect_language_from_title(title)
+  if s.config.whisper_model=="auto" and s._run and (t:=s._resolve_target_model())!=s.asr.model_name and t in ("kotoba-whisper","distil-whisper"):s._pm=t;s._aev.set()
+ def _lang(s):return "ja" if s.asr.model_name=="kotoba-whisper" else ("en" if s.asr.model_name=="distil-whisper" else "auto")
  def set_paused(s,paused):
   s._pau=paused
   if paused:s.vad.reset();s._drn();s._pc=None;s._last_final_jp_at=("",0.);s.on_status("已暫停")
@@ -45,9 +50,10 @@ class CaptionPipeline:
  def apply_config(s,cfg):
   s.config=cfg;s.vad.set_speed("balanced");s.vad.set_threshold(cfg.vad_threshold);s.vad.set_silence_sec(cfg.vad_silence_sec)
   s.asr.filter_singing_hallucinations=cfg.filter_singing_hallucinations
-  if cfg.whisper_model!=s.asr.model_name:
-   if s._run:s._pm=cfg.whisper_model;s._aev.set()
-   else:s.asr.unload();s.asr.model_name=cfg.whisper_model
+  if (t:=s._resolve_target_model())!=s.asr.model_name:
+   if s._run:s._pm=t;s._aev.set()
+   else:s.asr.unload();s.asr.model_name=t
+  elif s._pm and s._pm!=t:s._pm=None
   if (sg:=(cfg.audio_mode,cfg.audio_device_index))!=s._sig:
    s._sig=sg
    if s._run:s._pa=True;s._aev.set()
@@ -107,9 +113,9 @@ class CaptionPipeline:
    if (k:=next((k for k in range(min(len(np),len(nc)),3,-1) if np.endswith(nc[:k])),0)) and len(nc)-k>=2:tx=tx[ix[k]:]
   s._last_final_jp_at=(tx,now);return tx
  def _aloop(s):
-  CI=CaptionItem;s.on_status(f"載入({s.config.whisper_model})...")
+  CI,t=CaptionItem,s._resolve_target_model();s.on_status(f"載入({t})...")
   try:
-   if s.asr.model_name!=s.config.whisper_model:s.asr.reload(s.config.whisper_model)
+   if s.asr.model_name!=t:s.asr.reload(t)
    else:s.asr.load()
   except Exception as e:s.on_status(f"載入失敗:{e}");s._run=False;return
   if s._stop.is_set():return
@@ -141,7 +147,8 @@ class CaptionPipeline:
      if s.config.display_mode!="zh_only":s.on_caption(CI(uid,ts,tx,"",False,ms))
      continue
     if (tx:=s._dedup_final(tx)) is None:continue
-    if s.config.asr_language=="auto" and s._dl is None and lg in ("ja","en"):s._dl=lg
+    if s.config.whisper_model=="auto" and s.asr.model_name=="sensevoice-small" and lg in ("ja","en"):
+     s._dl=lg;s._pm="kotoba-whisper" if lg=="ja" else "distil-whisper";s._aev.set()
     s._ljp=tx;lg in ("ja","en") and s.vad.set_hangover_hint(tx,uid,False,lg)
     if s.config.display_mode=="jp_only":dn=CI(uid,ts,tx,"",True,ms);s._lfi=dn;s.on_caption(dn);continue
     s.on_caption(CI(uid,ts,tx,"",False,ms));mk=max(1,min(3,s.config.max_lines))

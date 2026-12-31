@@ -18,7 +18,7 @@ _pf=lambda *a:field(default_factory=lambda:OverlayProfile(*a))
 class AppConfig:
   audio_mode:s="chrome_only";audio_device_index:i|None=None
   vad_threshold:f=.38;vad_silence_sec:f=.45;filter_singing_hallucinations:b=T
-  whisper_model:s="large-v3-turbo";asr_language:s="auto";whisper_device:s="cuda";whisper_compute_type:s="float16"
+  whisper_model:s="auto";asr_language:s="auto";whisper_device:s="cuda";whisper_compute_type:s="float16"
   translator_backend:s="ollama";ollama_url:s="http://127.0.0.1:11434";ollama_model:s=_OL
   cloud_api_url:s="https://generativelanguage.googleapis.com/v1beta/openai";cloud_api_key:s="";cloud_api_model:s="gemini-2.5-flash"
   context_sentences:i=2;disable_thinking:b=T;retroactive_refine:b=False
@@ -47,6 +47,7 @@ class AppConfig:
     if not isinstance(raw,dict): c=cls(); c.save(path); return c
     ps={k:raw.pop(k,None) for k in ("windowed_profile","fullscreen_profile")}
     if raw.get("ollama_model")=="qwen3:4b": raw["ollama_model"]=_OL
+    if raw.get("whisper_model") in ("large-v3-turbo","large-v3"): raw["whisper_model"]="auto"
     c=_fd(cls,raw)
     for k,v in ps.items():
       if isinstance(v,dict): setattr(c,k,_fd(OverlayProfile,v))

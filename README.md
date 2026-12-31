@@ -1,4 +1,4 @@
-# LiveJP Caption (`v3.0.0`) — 日／英直播全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v3.2.0`) — 日／英直播全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者在 Chrome 觀看 **YouTube / Twitch** 日文與英文直播（VTuber 雜談、遊戲實況等）打造的即時翻譯懸浮字幕桌面應用程式。
 
@@ -6,18 +6,22 @@
 
 ---
 
-## v3.0.0 主要特色
+## v3.2.0 主要特色
+* **「墨石播控 / Sumi-Studio」全新原生桌面介面**：
+  * **Win11 無縫深色視窗**：透過 Win32 DWM API 整合深色標題列與暖炭墨／和紙白／漆器朱紅配色系統，搭配統一 1.65px HiDPI SVG 圖示、即時延遲遙測列、膠囊分頁、無框設定卡片與平滑開關。
+  * **編輯器級雙語歷史紀錄視窗**：自繪逐字稿卡片搭配等寬時間戳膠囊、`已修正` 狀態徽章與 `.txt` / `.srt` 匯出。
+  * **三層廣電級抗光暈懸浮字幕**：廣角環境光陰影＋核心投影＋微輪廓抗光暈渲染，未鎖定時顯示 36×20 霧面六點膠囊拖曳把手與 L 型細線縮放角標，維持 `0px` 固定槽位不跳動。
+* **單語特化模型自動路由（自動／日文／英文／CPU）**：移除繁瑣語言選單，依 Chrome 直播標題零耗時自動切換日文特化 **`Kotoba-Whisper v2.0`**（實測中位數 `109 ms`）或英文特化 **`Distil-Whisper large-v3`**，遇模糊標題先由零顯存 CPU **`SenseVoice-Small`** 首句秒判語種再背景熱切換鎖定。
 * **極致輕量化架構（體積縮減 58%、程式碼精簡 67%）**：全面拔除 `scipy`、`faster-whisper`、`av` (FFmpeg)、`sherpa-onnx`、`nvidia-cudnn`、`openpyxl`、`requests` 等冗餘相依，改採純 NumPy 訊號處理與 Python 標準庫 `.xlsx`／Keep-Alive `http.client`，功能 100% 完整保留。
 * **只抓 Chrome 瀏覽器音訊＋無漂移多相重採樣**：透過 Windows 11 Process Loopback（`bin/chrome_audio.exe`），自動排除 Discord 語音與遊戲音效並支援 PID 自動重連；系統音訊模式採用純 NumPy Kaiser 多相串流重採樣（`-101 dB` 抗混疊、零 44.1kHz 漂移）。
 * **高音頻 VTuber 友善 VAD＋心理聲學語音增強**：
   * **高音諧波補救閘門＋雙向防削波 AGC**：解決 Silero VAD 對高音調／尖叫系 VTuber 漏檢與突發大叫削波問題，同時對純靜音、噪音與 BGM 維持零誤觸。
   * **零相位語音頻帶濾波＋Parseval Soft-Knee AGC**：濾除 `<65Hz` 遊戲爆炸／拍桌重低音、自適應高頻清晰度均衡，並採 Valley-Seeking 低谷無縫切句與 6 秒連續去重。
-* **雙引擎極速辨識＋即時熱切換**：直連 `ctranslate2.models.Whisper`（`large-v3-turbo` / `large-v3` CUDA FP16，預覽極速＋定稿無損高精度）與純 `onnxruntime` `SenseVoice-Small`（附真實 CTC 信心度防幻覺），支援自動依直播標題切換日／英文與執行中熱切換。
+* **雙引擎極速辨識＋即時熱切換**：直連 `ctranslate2.models.Whisper`（CUDA FP16，預覽極速＋定稿無損高精度）與純 `onnxruntime` `SenseVoice-Small`（附真實 CTC 信心度防幻覺），支援執行中熱切換。
 * **0.1 秒級純文字極速串流翻譯**：採用標準庫持久 Keep-Alive 連線支援本機 **Ollama**（推薦 `qwen3:4b-instruct-2507-q4_K_M`，單句僅 ~0.09～0.18 秒）與**雲端 OpenAI-compatible API**，純單行輸出零思考／元文字外洩。
 * **極簡黑邊白字固定槽位懸浮視窗**：
   * **固定槽位不跳動**：中文尚未翻出時保留空白位置，翻好直接原地填入，日文絕不往上頂跳。
-  * **全自動畫面版面偵測**：自動辨識 YouTube 一般模式（左影片＋右聊天室自動偏左對齊）、劇院模式與全螢幕，切離直播分頁或停播時瞬間自動隱藏清空。
-  * 左上角 **3×3 九點拖曳手把**、右下角調寬度、`Ctrl + 滾輪` 縮放字體、預設點擊穿透鎖定，並支援 `.txt` / `.srt` 雙語字幕匯出。
+  * **全自動畫面版面偵測**：自動辨識 YouTube 一般模式（左影片＋右聊天室自動偏左對齊）、劇院模式與全螢幕，切離直播分頁或停播時瞬間自動隱藏清空，支援 `Ctrl + 滾輪` 縮放字體與預設點擊穿透鎖定。
 * **多 Excel 自訂詞彙表＋三箱 VTuber 音韻校正**：內建 `glossary/vtuber_glossary.xlsx` 共 **364 筆詞條**（完整涵蓋 **Hololive**、**VSPO**、**彩虹社 NIJISANJI** 活躍成員日文原名與直播用語），搭配 84 筆難讀漢字正確讀音覆蓋與雙層音韻骨架校正，自動修正同音錯字並保留 `ちゃん / くん / さん / 様` 等敬稱。
 
 ---
