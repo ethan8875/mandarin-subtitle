@@ -14,7 +14,16 @@ _NT,_SG,_OP=rc(r"[♪♫♬♩🎵🎶]+"),rc(r"(.{2,10})\1{3,}"),rc(r"^[\s/\\.,
 _ST,_LT,_NS=rc(r"<\|[^|]+\|>"),rc(r"<\|(ja|en|zh|ko|yue)\|>"),rc(r"<\|(BGM|nospeech|Applause)\|>")
 F,FF,M,P,C,A,sw=n.float32,n.fft,n.maximum,n.pad,n.concatenate,n.arange,n.lib.stride_tricks.sliding_window_view
 _MC,_MEL={},{}
-_dl=lambda u,d:ureq.urlretrieve(u,str(d))
+def _dl(u,d,on_status=None,label=""):
+ tmp=Path(str(d)+".part");req=ureq.Request(u,headers={"User-Agent":"LiveJPCaption"})
+ with ureq.urlopen(req,timeout=120) as r,open(tmp,"wb") as f:
+  tot=int(r.headers.get("Content-Length") or 0);dn=0;lp=-1
+  while ck:=r.read(262144):
+   f.write(ck);dn+=len(ck)
+   if on_status and tot>2*1048576:
+    pc=int(dn*100/tot)
+    if pc!=lp and pc%2==0:lp=pc;on_status(f"下載語音模型({label}) {pc}% ({dn//1048576}/{tot//1048576} MB)...")
+ tmp.replace(d)
 _ex=lambda *ps:all(p.exists() for p in ps)
 _zr=lambda t:len(b)/max(1,len(zlib.compress(b))) if len(b:=t.encode())>23 else 1.
 def _tri(b,p):l,c,r=p[:-2,None],p[1:-1,None],p[2:,None];return M(0,n.minimum((b-l)/M(c-l,1e-6),(r-b)/M(r-c,1e-6)))
@@ -56,7 +65,7 @@ def _lmel(a,nm):
  dc,ds,fb=_MEL[nm];f=sw(P(P(a,(0,160)),200,"reflect"),400)[::160][:-1]
  r,i=f@dc,f@ds;ls=n.log10(M(fb@(r*r+i*i).T,1e-10))
  return (M(ls,ls.max()-8)+4)/4
-def _rdir(name):
+def _rdir(name,on_status=None):
  if (p:=Path(name)).is_dir():return p
  rp=_RP.get(name,name);sl=rp.replace("/","--")
  sn,lc=Path.home()/f".cache/huggingface/hub/models--{sl}/snapshots",BASE_DIR/"models"/sl
@@ -64,7 +73,7 @@ def _rdir(name):
   if _ex(d/"model.bin",d/"tokenizer.json"):return d
  os.makedirs(lc,exist_ok=True);u=f"https://huggingface.co/{rp}/resolve/main/"
  for fn in "config.json model.bin tokenizer.json".split():
-  if not (d:=lc/fn).exists():_dl(u+fn,d)
+  if not (d:=lc/fn).exists():_dl(u+fn,d,on_status,name)
  if not (d:=lc/"preprocessor_config.json").exists():
   try:_dl(u+"preprocessor_config.json",d)
   except Exception:pass
@@ -73,10 +82,10 @@ def _rdir(name):
   try:_dl(u+vf,lc/vf);break
   except Exception:pass
  return lc
-def ensure_sensevoice_model():
+def ensure_sensevoice_model(on_status=None):
  d=_SVD;mf,tf=d/"model.int8.onnx",d/"tokens.txt"
  if _ex(mf,tf):return mf,tf
- rt=BASE_DIR/"models";os.makedirs(rt,exist_ok=True);ac=rt/"sv.tar.bz2";_dl(_SVU,ac)
+ rt=BASE_DIR/"models";os.makedirs(rt,exist_ok=True);ac=rt/"sv.tar.bz2";_dl(_SVU,ac,on_status,"SenseVoice")
  try:
   with tarfile.open(ac,"r:bz2") as t:t.extractall(rt)
  finally:
@@ -117,11 +126,11 @@ class WhisperASR:
  def __init__(s,model_name="large-v3-turbo",device="cuda",compute_type="float16",filter_singing_hallucinations=True):
   s.__dict__.update(locals());s.__dict__.pop("s");s._m=s._tk=s._sv=s._sf=None;s._nm=128
  def unload(s):s._m=s._tk=s._sv=None;gc.collect()
- def reload(s,new_model_name):s.unload();s.model_name=new_model_name;s.load()
- def load(s):
-  if s.model_name in ("auto","sensevoice-small"):s.model_name="sensevoice-small";s._sv=_SV(*ensure_sensevoice_model());s._m=s._tk=None;return
+ def reload(s,new_model_name,on_status=None):s.unload();s.model_name=new_model_name;s.load(on_status)
+ def load(s,on_status=None):
+  if s.model_name in ("auto","sensevoice-small"):s.model_name="sensevoice-small";s._sv=_SV(*ensure_sensevoice_model(on_status));s._m=s._tk=None;return
   register_cuda_dlls();import ctranslate2 as ct;from tokenizers import Tokenizer
-  s._sv,s._sf=None,ct.StorageView.from_array;md=_rdir(s.model_name);pc=md/"preprocessor_config.json"
+  s._sv,s._sf=None,ct.StorageView.from_array;md=_rdir(s.model_name,on_status);pc=md/"preprocessor_config.json"
   s._nm=int(json.loads(pc.read_text()).get("feature_size",128)) if pc.exists() else 128
   s._tk=Tokenizer.from_file(str(md/"tokenizer.json"))
   for dv,cp in (s.device,s.compute_type),("cpu","int8"):

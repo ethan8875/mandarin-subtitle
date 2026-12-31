@@ -20,6 +20,7 @@ from app.config import AppConfig
 from app.glossary import GlossaryManager
 from app.history_window import HistoryWindow
 from app.hotkeys import GlobalHotkeyManager
+from app.local_llm import get_embedded_server
 from app.overlay import OverlayWindow
 from app.pipeline import CaptionPipeline
 from app.settings_window import SettingsWindow
@@ -86,7 +87,7 @@ def main():
   hk=GlobalHotkeyManager(); app.installNativeEventFilter(hk)
   for sp,fn in ((cfg.hotkey_toggle_pause,t_pau),(cfg.hotkey_toggle_hide,t_vis),(cfg.hotkey_toggle_lock,t_lk)): hk.register(sp,fn)
 
-  def quit_app(): tm.stop(); hk.unregister_all(); pl.stop(); cfg.save(); tr.hide(); app.quit()
+  def quit_app(): tm.stop(); hk.unregister_all(); pl.stop(); get_embedded_server().stop(); cfg.save(); tr.hide(); app.quit()
   tr=Tray(ic,app); tr.setToolTip("LiveJP Caption"); mn=QMenu()
   for tx,fn in (("開啟設定面板",lambda:show(sw)),("顯示 / 隱藏字幕",t_vis),("暫停 / 繼續",t_pau),
                 ("鎖定 / 解鎖點擊穿透",t_lk),("字幕歷史紀錄",lambda:show(hw)),(None,None),("結束程式",quit_app)):

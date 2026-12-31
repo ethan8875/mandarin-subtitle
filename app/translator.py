@@ -45,14 +45,14 @@ def list_ollama_models(base_url=_DU,timeout=1.):
  finally:c._d(next(iter(c._c),None))
 class OllamaTranslator:
  auto_title_hint,glossary_enabled="",True
- def __init__(s,backend="ollama",base_url=_DU,model="qwen3:4b-instruct-2507-q4_K_M",
+ def __init__(s,backend="embedded",base_url=_DU,model="qwen3:4b-instruct-2507-q4_K_M",
   cloud_api_url="https://generativelanguage.googleapis.com/v1beta/openai",cloud_api_key="",
-  cloud_api_model="gemini-2.5-flash",glossary=None,context_size=2,disable_thinking=True,retroactive_refine=False):
+  cloud_api_model="gemini-2.5-flash",glossary=None,context_size=2,disable_thinking=True,retroactive_refine=False,embedded_url=""):
   s.__dict__.update(locals());s.__dict__.pop("s")
-  s.base_url,s.cloud_api_url,s.context_size=base_url.rstrip("/"),cloud_api_url.rstrip("/"),max(0,context_size)
+  s.base_url,s.cloud_api_url,s.embedded_url,s.context_size=base_url.rstrip("/"),cloud_api_url.rstrip("/"),embedded_url.rstrip("/"),max(0,context_size)
   s._h,s._c,s._t=deque(maxlen=max(2,s.context_size)),KeepAliveClient(),None
  @property
- def active_model_label(s):return s.cloud_api_model if s.backend=="cloud_api" else s.model
+ def active_model_label(s):return "qwen3:4b (內建)" if s.backend=="embedded" else (s.cloud_api_model if s.backend=="cloud_api" else s.model)
  def clear_history(s):s._h.clear()
  def _build_user_prompt(s,jp_text,low_confidence=False):
   t,g,h=s.auto_title_hint.strip(),s.glossary,s._h;ge=s.glossary_enabled and g;k=(t,bool(ge),id(g),len(g.entries) if g else 0)
@@ -89,11 +89,15 @@ class OllamaTranslator:
   return cz,rf
  def translate_stream(s,jp_text,on_partial=None,low_confidence=False,cancel_event=None):
   t0,h,ce,op=time.perf_counter(),s._h,cancel_event,on_partial;ms=lambda:int((time.perf_counter()-t0)*1e3)
-  ic=lambda:ce and ce.is_set();cr=s.retroactive_refine and bool(h);sse=s.backend=="cloud_api"
+  ic=lambda:ce and ce.is_set();cr=s.retroactive_refine and bool(h);sse=s.backend in ("cloud_api","embedded")
   M=lambda r,c:dict(role=r,content=c);msl=[M("system",SYSTEM_PROMPT_REFINE if cr else SYSTEM_PROMPT_SIMPLE),M("user",s._build_user_prompt(jp_text,low_confidence))]
   pl=dict(messages=msl,stream=True)
   try:
-   if sse:
+   if s.backend=="embedded":
+    if not (eu:=s.embedded_url.strip()):return "[內建翻譯引擎未就緒]",None,ms()
+    u,hd,to=f"{eu}/v1/chat/completions",None,(5.,20.)
+    pl.update(model="qwen3-4b",temperature=.25,max_tokens=160,repeat_penalty=1.15,stop=_ST if cr else [*_ST,"\n"])
+   elif s.backend=="cloud_api":
     if not (ak:=s.cloud_api_key.strip()):return "[無API Key]",None,ms()
     u,hd,to=f"{s.cloud_api_url}/chat/completions",{"Authorization":f"Bearer {ak}"},(6.,20.)
     pl.update(model=s.cloud_api_model.strip(),temperature=.25,max_tokens=160)

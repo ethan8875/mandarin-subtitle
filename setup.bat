@@ -10,7 +10,7 @@ set PI="%PY%" -m pip install --no-cache-dir
 %PI% -r requirements.txt || goto E
 %PI% --no-deps nvidia-cublas-cu12
 "%PY%" -c "import shutil as S,pathlib as P;d=P.Path('.venv/Lib/site-packages/PySide6');m='Core Gui Widgets Svg SvgWidgets'.split();k={*'__init__.py _config.py _git_pyside_version.py py.typed pyside6.abi3.dll support plugins'.split(),*(f'Qt{x}.pyd'for x in m),*(f'Qt6{x}.dll'for x in m)};[S.rmtree(x,1)if x.is_dir()else x.unlink(1)for x in d.iterdir()if x.name not in k and x.name.lower()[:5]not in{'msvcp','vcrun','concr','d3dco'}];[S.rmtree(x,1)for x in(d/'plugins').iterdir()if x.name not in'platforms styles imageformats iconengines'.split()]"
-"%PY%" -c "import app.asr as a,app.vad as v;a.ensure_sensevoice_model();v.AdaptiveVADSegmenter()" || goto E
+"%PY%" -c "import app.asr as a,app.vad as v,app.local_llm as l;a.ensure_sensevoice_model();v.AdaptiveVADSegmenter();l.ensure_llama_server()" || goto E
 if not exist glossary\vtuber_glossary.xlsx "%PY%" scripts\build_glossary.py
 set "C=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if exist "%C%" (

@@ -1,12 +1,15 @@
-# LiveJP Caption (`v3.2.0`) — 日／英直播全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v3.3.0`) — 日／英直播全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者在 Chrome 觀看 **YouTube / Twitch** 日文與英文直播（VTuber 雜談、遊戲實況等）打造的即時翻譯懸浮字幕桌面應用程式。
 
-支援 **100% 本機離線運行**（直連 CTranslate2 Whisper / 純 ONNX SenseVoice-Small + Ollama），也可切換為 **雲端 API**（Gemini / OpenAI / Groq / DeepSeek / OpenRouter），開箱即用。
+支援 **100% 免裝 Ollama 本機離線運行**（內嵌 `llama.cpp` Vulkan GPU 引擎 + `Qwen3-4B-Instruct` 翻譯模型 + 直連 CTranslate2 Whisper / 純 ONNX SenseVoice-Small），也可切換為 **外部 Ollama** 或 **雲端 API**（Gemini / OpenAI / Groq / DeepSeek / OpenRouter），開箱即用。
 
 ---
 
-## v3.2.0 主要特色
+## v3.3.0 主要特色
+* **免安裝 Ollama！內建本機翻譯引擎（Vulkan GPU 加速）**：
+  * 內嵌 `llama.cpp` (`llama-server.exe` Vulkan) 與 `Qwen3-4B-Instruct` 翻譯模型，啟動字幕時自動背景喚醒並預熱、關閉程式時自動釋放顯存，跨 NVIDIA / AMD / Intel 顯卡皆可加速。
+  * 首次下載語音／翻譯模型時，頂部狀態列即時顯示**下載百分比與 MB 進度**，清楚掌握下載狀態；同時保留**外部 Ollama** 與**雲端 API** 三後端即時切換。
 * **「墨石播控 / Sumi-Studio」全新原生桌面介面**：
   * **Win11 無縫深色視窗**：透過 Win32 DWM API 整合深色標題列與暖炭墨／和紙白／漆器朱紅配色系統，搭配統一 1.65px HiDPI SVG 圖示、即時延遲遙測列、膠囊分頁、無框設定卡片與平滑開關。
   * **編輯器級雙語歷史紀錄視窗**：自繪逐字稿卡片搭配等寬時間戳膠囊、`已修正` 狀態徽章與 `.txt` / `.srt` 匯出。
@@ -30,9 +33,10 @@
 * **作業系統**：Windows 10 / Windows 11（64-bit，僅擷取 Chrome 音訊需 Windows 10 2004+ / Windows 11）
 * **Python**：Python 3.11 或 3.12（建議安裝 Python 3.11）
 * **GPU（建議）**：NVIDIA 顯卡（支援 CUDA，無顯卡亦可切換 `sensevoice-small` 以 CPU 流暢執行）
-* **翻譯後端（二選一）**：
-  * **本機免費離線**：安裝 [Ollama](https://ollama.com/) 並下載翻譯模型（推薦 `ollama pull qwen3:4b-instruct-2507-q4_K_M`）
-  * **免裝 Ollama（雲端 API）**：準備 Gemini / Groq / OpenAI / OpenRouter 等 API Key
+* **翻譯後端（三選一，預設免額外安裝）**：
+  * **內建本機（預設，免裝 Ollama）**：首次啟動自動下載 `llama-server` 與 `Qwen3-4B-Instruct`（約 2.4 GB），全離線免費使用
+  * **外部 Ollama**：已安裝 [Ollama](https://ollama.com/) 者可自由切換本機其他模型
+  * **雲端 API（免顯卡／免下載）**：填入 Gemini / Groq / OpenAI / OpenRouter 等 API Key 即可使用
 
 ---
 
@@ -49,7 +53,7 @@ cd mandarin-subtitle
 雙擊資料夾內的 **`setup.bat`**，腳本會自動建立 `.venv` 虛擬環境、安裝相依套件、下載預設模型、產生詞彙表並編譯啟動檔。
 
 ### 3. 啟動程式
-安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！（若使用本機 Ollama，請先確認 Ollama 正在背景運行。）
+安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！（預設使用內建翻譯引擎，**不需另外啟動 Ollama**；首次開啟會自動下載模型並在狀態列顯示下載百分比。）
 
 ---
 

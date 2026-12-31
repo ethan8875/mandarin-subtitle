@@ -2,6 +2,7 @@
 .venv/
 venv/
 models/
+bin/llama/
 __pycache__/
 *.py[cod]
 *$py.class

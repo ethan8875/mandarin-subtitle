@@ -5,6 +5,7 @@ from datetime import datetime
 import queue,re,threading,time
 from app.asr import WhisperASR
 from app.audio_capture import ChromeAudioCapture,LoopbackAudioCapture
+from app.local_llm import get_embedded_server
 from app.translator import OllamaTranslator
 from app.vad import AdaptiveVADSegmenter
 _JA,_CJK,_EN,_NP=re.compile(r"[\u3040-\u309F\u30A0-\u30FF]"),re.compile(r"[\u4E00-\u9FFF]"),re.compile(r"[A-Za-z]{2,}"),re.compile(r"[\W_]+")
@@ -57,9 +58,11 @@ class CaptionPipeline:
   if (sg:=(cfg.audio_mode,cfg.audio_device_index))!=s._sig:
    s._sig=sg
    if s._run:s._pa=True;s._aev.set()
-  tr=s.translator
+  tr=s.translator;prev_bk=tr.backend
   for k,a in (("backend","translator_backend"),("model","ollama_model"),("cloud_api_key","cloud_api_key"),("cloud_api_model","cloud_api_model"),("disable_thinking","disable_thinking"),("retroactive_refine","retroactive_refine"),("glossary_enabled","glossary_enabled")):setattr(tr,k,getattr(cfg,a))
   tr.context_size=max(0,cfg.context_sentences);tr.base_url,tr.cloud_api_url=cfg.ollama_url.rstrip("/"),cfg.cloud_api_url.rstrip("/")
+  if prev_bk=="embedded" and tr.backend!="embedded":get_embedded_server().stop();tr.embedded_url=""
+  elif tr.backend=="embedded" and s._run:s._lev.set()
   if tr._h.maxlen!=(ml:=max(2,tr.context_size)):tr._h=deque(tr._h,maxlen=ml)
  def start(s):
   if s._run:return
@@ -115,15 +118,15 @@ class CaptionPipeline:
  def _aloop(s):
   CI,t=CaptionItem,s._resolve_target_model();s.on_status(f"載入({t})...")
   try:
-   if s.asr.model_name!=t:s.asr.reload(t)
-   else:s.asr.load()
+   if s.asr.model_name!=t:s.asr.reload(t,s.on_status)
+   else:s.asr.load(s.on_status)
   except Exception as e:s.on_status(f"載入失敗:{e}");s._run=False;return
   if s._stop.is_set():return
   s._st(f"運行({s._scap()})")
   while not s._stop.is_set():
    if s._pm is not None:
     m,s._pm=s._pm,None;s.on_status(f"切換({m})...")
-    try:s._drn();s._pc=None;s.asr.reload(m);s._st("已切換模型")
+    try:s._drn();s._pc=None;s.asr.reload(m,s.on_status);s._st("已切換模型")
     except Exception as e:s.on_status(f"切換失敗:{e}")
     continue
    if s._pa:
@@ -157,12 +160,22 @@ class CaptionPipeline:
      if len(s._lpd)>mk:s._lpd=s._lpd[-mk:]
     s._lev.set()
    except Exception as e:s.on_status(f"辨識錯:{e}")
+ def _ensure_embedded(s):
+  if s.translator.backend!="embedded":return True
+  srv=get_embedded_server()
+  if srv.is_alive() and s.translator.embedded_url:return True
+  try:s.translator.embedded_url=srv.start(s.on_status);return True
+  except Exception as e:s.on_status(f"內建翻譯失敗:{e}");return False
  def _lloop(s):
   CI=CaptionItem
+  if s.translator.backend=="embedded":s._ensure_embedded()
   while not s._stop.is_set():
+   if s.translator.backend=="embedded" and not s.translator.embedded_url:
+    if not s._ensure_embedded():s._lev.wait(2.);s._lev.clear();continue
    with s._llk:jb=s._lpd.pop(0) if s._lpd else None
    if jb is None:s._lev.wait(.15);s._lev.clear();continue
    if s._pau:continue
+   if s.translator.backend=="embedded" and not s._ensure_embedded():continue
    uid,ts,tx,_,ms,lc=jb
    try:
     op=lambda p:not s._stop.is_set() and s.on_caption(CI(uid,ts,tx,p,False,ms))

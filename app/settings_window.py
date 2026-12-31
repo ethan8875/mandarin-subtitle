@@ -10,9 +10,10 @@ from PySide6.QtWidgets import (
 
 from app.audio_capture import list_loopback_devices as ldev
 from app.config import BASE_DIR
+from app.local_llm import is_embedded_ready
 from app.theme import (
     ACCENT, ACCENT_HOV, ACCENT_PRS, BD_CTRL, BD_HAIR, BD_HOVER, BG_CANVAS, BG_CARD,
-    BG_CTRL, BG_DEEP, BG_HOVER, BG_PRESS, FONT_MONO, FONT_UI, STOP_BG, STOP_HOV,
+    BG_CTRL, BG_DEEP, BG_HOVER, BG_PRESS, FONT_MONO, FONT_UI, LIVE_BG, LIVE_TXT, PAUSE_BG, PAUSE_TXT, STOP_BG, STOP_HOV,
     TXT_DIS, TXT_MUTED, TXT_ON_ACC, TXT_PRI, TXT_SEC,
     SegmentedControl, SettingCard, StatusDot, ToggleSwitch, apply_win11_chrome, svg_icon,
 )
@@ -79,6 +80,8 @@ class SettingsWindow(QWidget):
                           border-radius:4px; padding:1px 6px; font-family:{FONT_MONO}; font-size:11px; }}
             QLabel#hkLbl {{ color:{TXT_MUTED}; font-size:11px; }}
             QLabel#dimLbl {{ color:{TXT_SEC}; font-size:12px; }}
+            QLabel#embOk {{ background:{LIVE_BG}; color:{LIVE_TXT}; border:1px solid {BD_CTRL}; border-radius:6px; padding:4px 10px; font-family:{FONT_MONO}; font-size:11px; font-weight:600; }}
+            QLabel#embDl {{ background:{PAUSE_BG}; color:{PAUSE_TXT}; border:1px solid {BD_CTRL}; border-radius:6px; padding:4px 10px; font-family:{FONT_MONO}; font-size:11px; font-weight:600; }}
             QComboBox, QLineEdit, QAbstractSpinBox {{
                 background:{BG_CTRL}; color:{TXT_PRI}; border:1px solid {BD_CTRL}; border-radius:7px;
                 padding:5px 10px; min-height:20px; selection-background-color:{ACCENT};
@@ -282,12 +285,17 @@ class SettingsWindow(QWidget):
 
         lay.addSpacing(4)
         self._tr_card = c2 = self._sec(lay, "翻譯引擎")
-        self._sg_bk = SegmentedControl([("本機 Ollama", "ollama"), ("雲端 API", "cloud_api")], compact=True)
-        self._sg_bk.setFixedWidth(196)
+        self._sg_bk = SegmentedControl([("內建本機", "embedded"), ("外部 Ollama", "ollama"), ("雲端 API", "cloud_api")], compact=True)
+        self._sg_bk.setFixedWidth(244)
         self._sg_bk.set_data(c.translator_backend, emit=False)
         self._sg_bk.changed.connect(self._on_bk)
         self._b.append((c, "translator_backend", self._sg_bk.current_data))
         c2.add_row("執行後端", self._sg_bk)
+
+        has_exe, has_mod = is_embedded_ready()
+        self._emb_badge = QLabel("Qwen3-4B · 已就緒" if (has_exe and has_mod) else "Qwen3-4B · 啟動時自動下載")
+        self._emb_badge.setObjectName("embOk" if (has_exe and has_mod) else "embDl")
+        self._row_emb = c2.add_row("內建翻譯模型", self._emb_badge, "免安裝 Ollama，隨程式自動啟動並使用 Vulkan GPU 加速")
 
         self._co = AutoRefreshComboBox(self.refresh_ollama_models)
         self._co.setFixedWidth(244)
@@ -398,15 +406,37 @@ class SettingsWindow(QWidget):
         st.unpolish(self._bs)
         st.polish(self._bs)
 
+    def _refresh_emb_badge(self) -> None:
+        ok = all(is_embedded_ready())
+        self._emb_badge.setText("Qwen3-4B · 已就緒" if ok else "Qwen3-4B · 啟動時自動下載")
+        self._emb_badge.setObjectName("embOk" if ok else "embDl")
+        st = self._emb_badge.style()
+        st.unpolish(self._emb_badge)
+        st.polish(self._emb_badge)
+
     def set_status(self, text: str) -> None:
         if any(k in text for k in ("失敗", "錯", "無:")):
             self._dot.set_state("error")
             self._st_main.setText("發生異常")
             self._st_tel.setText(text)
+        elif "下載" in text:
+            self._dot.set_state("paused")
+            self._st_main.setText("正在下載檔案，請稍候...")
+            self._st_tel.setText(text)
+        elif any(k in text for k in ("載入", "啟動內建", "準備內建", "切換(")):
+            self._dot.set_state("paused")
+            self._st_main.setText("正在初始化引擎...")
+            self._st_tel.setText(text)
         elif (m := _TEL.search(text)):
             self._dot.set_state("live")
             self._st_main.setText("即時翻譯運行中")
             self._st_tel.setText(m.group(1).replace(" + ", " · "))
+            self._refresh_emb_badge()
+        elif "運行" in text:
+            self._dot.set_state("live")
+            self._st_main.setText("即時翻譯運行中")
+            self._st_tel.setText(text)
+            self._refresh_emb_badge()
         elif "暫停" in text:
             self._dot.set_state("paused")
             self._st_main.setText("已暫停")
@@ -429,10 +459,11 @@ class SettingsWindow(QWidget):
             sp.setValue(getattr(pf, k))
 
     def _sync_backend(self) -> None:
-        is_cl = self._sg_bk.current_data() == "cloud_api"
-        self._tr_card.set_row_visible(self._row_ol, not is_cl)
+        bk = self._sg_bk.current_data()
+        self._tr_card.set_row_visible(self._row_emb, bk == "embedded")
+        self._tr_card.set_row_visible(self._row_ol, bk == "ollama")
         for r in self._rows_cl:
-            self._tr_card.set_row_visible(r, is_cl)
+            self._tr_card.set_row_visible(r, bk == "cloud_api")
 
     def _on_bk(self) -> None:
         self._sync_backend()
