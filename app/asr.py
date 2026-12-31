@@ -1,317 +1,159 @@
-"""多引擎語音辨識模組：支援 Faster-Whisper (large-v3-turbo / large-v3, CUDA FP16) 與 SenseVoice-Small (ONNX 多語超低延遲)。"""
-from __future__ import annotations
-
 from dataclasses import dataclass
-import gc
-import os
+import gc,json,os,re,shutil,sys,tarfile,time,urllib.request as ureq,zlib
 from pathlib import Path
-import re
-import sys
-import tarfile
-import time
-import urllib.request
-
-import numpy as np
-
+import numpy as n
 from app.config import BASE_DIR
-
-SENSEVOICE_MODEL_DIR = BASE_DIR / "models" / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
-SENSEVOICE_DOWNLOAD_URL = (
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
-    "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2"
-)
-
-HALLUCINATION_EXACT = {
-    "ご視聴ありがとうございました",
-    "ご視聴ありがとうございました。",
-    "ご覧いただきありがとうございました",
-    "ご覧いただきありがとうございました。",
-    "チャンネル登録お願いします",
-    "チャンネル登録よろしくお願いします",
-    "高評価お願いします",
-    "おやすみなさい",
-    "お疲れ様でした",
-    "字幕",
-    "字幕作成",
-    "ありがとうございました",
-    "ありがとうございました。",
-    "ん",
-    "あ",
-    "う",
-    "え",
-    "お",
-    "...",
-    "。",
-    "Thank you.",
-    "Thank you for watching.",
-    "Thanks for watching.",
-    "Thanks for watching!",
-    "you",
-    "You",
-}
-
-HALLUCINATION_SUBSTRINGS = (
-    "ご視聴ありがとう",
-    "チャンネル登録",
-    "高評価",
-    "視聴いただきありがとう",
-    "字幕は",
-    "提供でお送りしました",
-    "Amara.org",
-    "Subtitles by",
-)
-
-MUSIC_SYMBOL_RE = re.compile(r"[♪♫♬♩🎵🎶]")
-REPEAT_PHRASE_RE = re.compile(r"(.{2,10})\1{3,}")
-ONLY_PUNCT_RE = re.compile(r"^[\s/\\.,。、!！?？…・\-_~～]+$")
-SENSEVOICE_TAG_RE = re.compile(r"<\|[^|]+\|>")
-LANG_TAG_RE = re.compile(r"<\|(ja|en|zh|ko|yue)\|>")
-
-
-def register_cuda_dlls() -> None:
-    """自動將 .venv 內安裝的 nvidia-cublas / nvidia-cudnn DLL 路徑加入搜尋目錄。"""
-    if sys.platform != "win32":
-        return
-    site_packages = Path(sys.prefix) / "Lib" / "site-packages"
-    dll_dirs = [
-        site_packages / "nvidia" / "cublas" / "bin",
-        site_packages / "nvidia" / "cudnn" / "bin",
-        site_packages / "ctranslate2",
-    ]
-    for d in dll_dirs:
-        if d.exists():
-            try:
-                os.add_dll_directory(str(d))
-            except Exception:
-                pass
-            os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
-
-
-def _apply_soft_agc(audio_16k: np.ndarray, target_rms: float = 0.085) -> np.ndarray:
-    if audio_16k.size == 0:
-        return audio_16k
-    rms = float(np.sqrt(np.mean(audio_16k * audio_16k)))
-    if rms < 1e-4:
-        return audio_16k
-    gain = max(0.4, min(4.5, target_rms / rms))
-    scaled = audio_16k * gain
-    peak = float(np.max(np.abs(scaled)))
-    if peak > 0.92:
-        scaled = np.tanh(scaled / 0.92) * 0.92
-    return scaled.astype(np.float32, copy=False)
-
-
-def ensure_sensevoice_model() -> tuple[Path, Path]:
-    model_file = SENSEVOICE_MODEL_DIR / "model.int8.onnx"
-    tokens_file = SENSEVOICE_MODEL_DIR / "tokens.txt"
-    if model_file.exists() and tokens_file.exists():
-        return model_file, tokens_file
-
-    models_root = BASE_DIR / "models"
-    models_root.mkdir(parents=True, exist_ok=True)
-    archive_path = models_root / "sensevoice.tar.bz2"
-
-    urllib.request.urlretrieve(SENSEVOICE_DOWNLOAD_URL, str(archive_path))
-    try:
-        with tarfile.open(archive_path, "r:bz2") as tar:
-            tar.extractall(path=models_root)
-    finally:
-        archive_path.unlink(missing_ok=True)
-        # 刪除未使用的 894MB FP32 model.onnx 與範例音檔，僅保留 228MB int8 模型大幅瘦身
-        unused_fp32 = SENSEVOICE_MODEL_DIR / "model.onnx"
-        if unused_fp32.exists():
-            unused_fp32.unlink(missing_ok=True)
-        test_wavs = SENSEVOICE_MODEL_DIR / "test_wavs"
-        if test_wavs.exists():
-            for w in test_wavs.glob("*.wav"):
-                w.unlink(missing_ok=True)
-
-    if not model_file.exists() or not tokens_file.exists():
-        raise RuntimeError("SenseVoice 模型解壓失敗，找不到 model.int8.onnx 或 tokens.txt")
-    return model_file, tokens_file
-
-
+_SN="sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+_SVD,_SVU=BASE_DIR/"models"/_SN,f"https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{_SN}.tar.bz2"
+_M="faster-whisper-large-v3";_RP={"large-v3-turbo":f"mobiuslabsgmbh/{_M}-turbo","large-v3":f"Systran/{_M}"}
+_HB={"ご覧いただきありがとうございました","ありがとうございました"}
+_HE=_HB|{x+"。" for x in _HB}|set("んあうえお。")|set("おやすみなさい|お疲れ様でした|字幕|字幕作成|...|Thank you.|Thank you for watching.|Thanks for watching.|Thanks for watching!|you|You".split("|"))
+_HS=tuple("ご視聴ありがとう|チャンネル登録|高評価|視聴いただきありがとう|字幕は|提供でお送りしました|Amara.org|Subtitles by".split("|"))
+rc=re.compile
+_NT,_SG,_OP=rc(r"[♪♫♬♩🎵🎶]+"),rc(r"(.{2,10})\1{3,}"),rc(r"^[\s/\\.,。、!！?？…・\-_~～]+$")
+_ST,_LT,_NS=rc(r"<\|[^|]+\|>"),rc(r"<\|(ja|en|zh|ko|yue)\|>"),rc(r"<\|(BGM|nospeech|Applause)\|>")
+F,FF,M,P,C,A,sw=n.float32,n.fft,n.maximum,n.pad,n.concatenate,n.arange,n.lib.stride_tricks.sliding_window_view
+_MC,_MEL={},{}
+_dl=lambda u,d:ureq.urlretrieve(u,str(d))
+_ex=lambda *ps:all(p.exists() for p in ps)
+_zr=lambda t:len(b)/max(1,len(zlib.compress(b))) if len(b:=t.encode())>23 else 1.
+def _tri(b,p):l,c,r=p[:-2,None],p[1:-1,None],p[2:,None];return M(0,n.minimum((b-l)/M(c-l,1e-6),(r-b)/M(r-c,1e-6)))
+def register_cuda_dlls():
+ if sys.platform!="win32":return
+ sp=Path(sys.prefix)/"Lib/site-packages"
+ for p in ("nvidia/cublas/bin","nvidia/cudnn/bin","ctranslate2"):
+  if (d:=sp/p).exists():
+   try:os.add_dll_directory(str(d))
+   except Exception:pass
+   os.environ["PATH"]=f"{d};{os.environ.get('PATH','')}"
+def enhance_voice_for_asr(audio_16k,sr=16000,target_db=-21.4,boost_db=2.,knee_db=8.,ratio=3.5):
+ x=n.array(audio_16k,F);sz=x.size
+ if sz<64:return x
+ x-=x.mean();nd=sz+512;nf=next((b<<10 for b in (1,2,4,8,16,32,48,64,80,96,128) if b<<10>=nd),1<<(nd-1).bit_length());k=(nf,sr)
+ if k not in _MC:
+  f=FF.rfftfreq(nf,1/sr).astype(F)
+  bp=(.25*(1-n.cos(n.pi*n.clip((f-65)/50,0,1)))*(1+n.cos(n.pi*n.clip((f-7200)/600,0,1)))).astype(F)
+  bs=(n.sin(n.pi*n.clip((n.log(M(f,1))-7.313220387)/1.299282984,0,1))**2).astype(F)
+  vb,hb=n.flatnonzero((f>=150)&(f<=4000)),n.flatnonzero((f>=2000)&(f<=6000))
+  _MC[k]=(bp,bs,int(vb[0]),int(vb[-1])+1,int(hb[0]),int(hb[-1])+1)
+ bp,bs,i0,i1,h0,h1=_MC[k];X=FF.rfft(x,nf);v=X[i0:i1];rms=(2*n.vdot(v,v).real/(nf*sz))**.5
+ hi_r=float(n.vdot(X[h0:h1],X[h0:h1]).real/max(1e-12,n.vdot(X[i0:h1],X[i0:h1]).real))
+ eb=boost_db*float(n.clip((.35-hi_r)/.2,0.,1.)) if boost_db>0 else 0.
+ y=FF.irfft(X*(bp*(1+(10**(eb/20)-1)*bs) if eb>.05 else bp),nf)[:sz].astype(F)
+ if rms<1e-4:return y
+ xd=20*n.log10(rms);d,hw=xd-target_db,knee_db/2
+ g=min(12.,-d)*(max(0.,(xd+60)/12) if xd<-48 else 1.) if d<-hw else (max(-12.,d/ratio-d) if d>hw else max(-12.,min(12.,(1/ratio-1)*((d+hw)**2)/(2*knee_db))))
+ s=y*F(10**(g/20));ab=n.abs(s);ov=ab>.78
+ if ov.any():s[ov]=n.sign(s[ov])*(.78+.14*n.tanh((ab[ov]-.78)/.14))
+ return s
+def _lmel(a,nm):
+ if nm not in _MEL:
+  w=n.hanning(401)[:-1,None];g=-2*n.pi*A(400)[:,None]*A(201)/400;L=n.linspace
+  fr,mp=L(0,8000,201),L(0,45.245640471924965,nm+2)
+  fp=n.where(mp<15,200/3*mp,1000*n.exp(.06875177742094912*(mp-15)))
+  fb=(_tri(fr[None],fp)*(2/(fp[2:]-fp[:-2]))[:,None]).astype(F)
+  _MEL[nm]=((w*n.cos(g)).astype(F),(w*n.sin(g)).astype(F),fb)
+ dc,ds,fb=_MEL[nm];f=sw(P(P(a,(0,160)),200,"reflect"),400)[::160][:-1]
+ r,i=f@dc,f@ds;ls=n.log10(M(fb@(r*r+i*i).T,1e-10))
+ return (M(ls,ls.max()-8)+4)/4
+def _rdir(name):
+ if (p:=Path(name)).is_dir():return p
+ rp=_RP.get(name,name);sl=rp.replace("/","--")
+ sn,lc=Path.home()/f".cache/huggingface/hub/models--{sl}/snapshots",BASE_DIR/"models"/sl
+ for d in (*(sorted(sn.iterdir(),reverse=True) if sn.is_dir() else ()),lc):
+  if _ex(d/"model.bin",d/"tokenizer.json"):return d
+ os.makedirs(lc,exist_ok=True);u=f"https://huggingface.co/{rp}/resolve/main/"
+ for fn in "config.json model.bin tokenizer.json preprocessor_config.json".split():
+  if not (d:=lc/fn).exists():_dl(u+fn,d)
+ for vf in "vocabulary.json","vocabulary.txt":
+  if (lc/vf).exists():break
+  try:_dl(u+vf,lc/vf);break
+  except Exception:pass
+ return lc
+def ensure_sensevoice_model():
+ d=_SVD;mf,tf=d/"model.int8.onnx",d/"tokens.txt"
+ if _ex(mf,tf):return mf,tf
+ rt=BASE_DIR/"models";os.makedirs(rt,exist_ok=True);ac=rt/"sv.tar.bz2";_dl(_SVU,ac)
+ try:
+  with tarfile.open(ac,"r:bz2") as t:t.extractall(rt)
+ finally:
+  ac.unlink(missing_ok=True)
+  for u in "model.onnx","export-onnx.py":(d/u).unlink(missing_ok=True)
+  shutil.rmtree(d/"test_wavs",1)
+ if not _ex(mf,tf):raise RuntimeError("SV失敗")
+ return mf,tf
+class _SV:
+ def __init__(s,mp,tp):
+  import onnxruntime as ort
+  o=ort.SessionOptions();o.inter_op_num_threads=1;o.intra_op_num_threads=min(8,os.cpu_count() or 4)
+  s.ss=ort.InferenceSession(str(mp),o,["CPUExecutionProvider"])
+  mt=s.ss.get_modelmeta().custom_metadata_map;g=mt.get;fs=lambda k:n.fromstring(mt[k],F,-1,",")
+  s.m,s.n,s.itn,s.sc=int(g("lfr_window_size",7)),int(g("lfr_window_shift",6)),int(g("with_itn",14)),1. if int(g("normalize_samples",0)) else 32768.
+  s.nm,s.sd,s.lg=fs("neg_mean"),fs("inv_stddev"),{k[5:]:int(v) for k,v in mt.items() if k[:5]=="lang_"}
+  s.au,s.tk=s.lg.get("auto",0),[l.rsplit(" ",1)[0] for l in tp.read_text("utf8").splitlines() if l.strip()]
+  s.w=n.hamming(400).astype(F);pt=700*(n.exp(n.linspace(31.748698,2840.0377,82)/1127)-1)
+  s.fbt=_tri(FF.rfftfreq(512,1/16000)[None],pt).T.astype(F)
+ def decode(s,a,lg="auto"):
+  w=a*s.sc;m,st=s.m,s.n
+  if w.size<400:w=P(w,(0,400-w.size))
+  f=sw(w,400)[::160];f=f-f.mean(1,keepdims=True);f[:,1:]-=.97*f[:,:-1];f[:,0]*=.03;f*=s.w
+  fb=n.log(M((n.abs(FF.rfft(f,512))**2).astype(F)@s.fbt,1e-10))
+  tl=len(fb);tlf=-(-tl//st);pl=m//2;fp=P(fb,((pl,max(0,(tlf-1)*st+m-tl-pl)),(0,0)),"edge")
+  x=((fp[A(tlf)[:,None]*st+A(m)].reshape(tlf,-1)+s.nm)*s.sd).astype(F)[None]
+  I=lambda v:n.array([v],n.int32)
+  lg_out=s.ss.run(None,dict(x=x,x_length=I(tlf),language=I(s.lg.get(lg,s.au)),text_norm=I(s.itn)))[0][0]
+  ids=n.argmax(lg_out,-1);kp=C(([True],ids[1:]!=ids[:-1])) if ids.size else n.zeros(0,bool)
+  ei=n.flatnonzero(kp&(ids>0)&(ids<len(s.tk)));tk=[s.tk[ids[i]] for i in ei]
+  ci=[i for i,t in zip(ei,tk) if not (t[:2]=="<|" and t[-2:]=="|>")]
+  lp=-float(n.log(n.exp((r:=lg_out[ci])-r.max(-1,keepdims=True)).sum(-1)).mean()) if ci else -9.
+  return "".join(tk).replace("\u2581"," ").strip(),lp
 @dataclass
 class ASRResult:
-    text: str
-    elapsed_ms: int
-    filtered: bool = False
-    avg_logprob: float = 0.0
-    language: str = "ja"
-
-
+ text:str;elapsed_ms:int;filtered:bool=False;avg_logprob:float=0.;language:str="ja"
 class WhisperASR:
-    """統一多引擎語音辨識：支援 large-v3-turbo、large-v3 (CUDA FP16) 與 sensevoice-small (ONNX 多語)。"""
-
-    def __init__(
-        self,
-        model_name: str = "large-v3-turbo",
-        device: str = "cuda",
-        compute_type: str = "float16",
-        filter_singing_hallucinations: bool = True,
-    ) -> None:
-        self.model_name = model_name
-        self.device = device
-        self.compute_type = compute_type
-        self.filter_singing_hallucinations = filter_singing_hallucinations
-        self._model = None
-        self._sv_recognizer = None
-
-    def unload(self) -> None:
-        self._model = None
-        self._sv_recognizer = None
-        gc.collect()
-
-    def reload(self, new_model_name: str) -> None:
-        self.unload()
-        self.model_name = new_model_name
-        self.load()
-
-    def load(self) -> None:
-        if self.model_name == "sensevoice-small":
-            import sherpa_onnx
-
-            model_file, tokens_file = ensure_sensevoice_model()
-            self._sv_recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-                model=str(model_file),
-                tokens=str(tokens_file),
-                language="auto",
-                use_itn=True,
-                num_threads=4,
-                provider="cpu",
-            )
-            self._model = None
-            return
-
-        register_cuda_dlls()
-        from faster_whisper import WhisperModel
-
-        self._sv_recognizer = None
-        try:
-            self._model = WhisperModel(
-                self.model_name,
-                device=self.device,
-                compute_type=self.compute_type,
-            )
-        except Exception:
-            self.device = "cpu"
-            self.compute_type = "int8"
-            self._model = WhisperModel(
-                self.model_name,
-                device="cpu",
-                compute_type="int8",
-            )
-
-    def _is_hallucination(self, text: str, avg_logprob: float, no_speech_prob: float) -> bool:
-        cleaned = text.strip()
-        if not cleaned:
-            return True
-        if ONLY_PUNCT_RE.match(cleaned):
-            return True
-        if no_speech_prob > 0.94 or (no_speech_prob > 0.85 and avg_logprob < -0.85):
-            return True
-        if len(cleaned) == 1 and avg_logprob < -0.95:
-            return True
-        if avg_logprob < -1.35 and len(cleaned) <= 12:
-            return True
-        if cleaned in HALLUCINATION_EXACT:
-            return True
-        for sub in HALLUCINATION_SUBSTRINGS:
-            if sub in cleaned:
-                return True
-        if self.filter_singing_hallucinations:
-            if MUSIC_SYMBOL_RE.search(cleaned):
-                return True
-            if REPEAT_PHRASE_RE.search(cleaned):
-                return True
-        return False
-
-    def transcribe(
-        self,
-        audio_16k: np.ndarray,
-        initial_prompt: str = "",
-        hotwords: str = "",
-        fast_preview: bool = False,
-        language: str = "ja",
-    ) -> ASRResult:
-        if self._model is None and self._sv_recognizer is None:
-            self.load()
-
-        t0 = time.perf_counter()
-        norm_audio = _apply_soft_agc(audio_16k.astype(np.float32, copy=False))
-
-        # SenseVoice-Small (ONNX 多語超低延遲)
-        if self._sv_recognizer is not None:
-            pad = np.zeros(2400, dtype=np.float32)
-            padded = np.concatenate([pad, norm_audio, pad])
-            stream = self._sv_recognizer.create_stream()
-            stream.accept_waveform(16000, padded)
-            self._sv_recognizer.decode_stream(stream)
-            raw = stream.result.text or ""
-            m_lang = LANG_TAG_RE.search(raw)
-            lang = m_lang.group(1) if m_lang else (language if language in ("ja", "en") else "ja")
-            cleaned = SENSEVOICE_TAG_RE.sub("", raw).strip()
-            elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            if self._is_hallucination(cleaned, 0.0, 0.0):
-                return ASRResult(text="", elapsed_ms=elapsed_ms, filtered=True, language=lang)
-            return ASRResult(text=cleaned, elapsed_ms=elapsed_ms, filtered=False, language=lang)
-
-        # Faster-Whisper (CUDA FP16)
-        pad = np.zeros(4000, dtype=np.float32)
-        padded_audio = np.concatenate([pad, norm_audio, pad])
-
-        whisper_lang = language if language in ("ja", "en") else None
-        prompt_parts: list[str] = []
-        if whisper_lang == "en":
-            prompt_parts.append("English livestream.")
-            if initial_prompt.strip():
-                cleaned_hint = initial_prompt.strip().rstrip("。、,. ") + "."
-                prompt_parts.append(cleaned_hint)
-        elif whisper_lang == "ja":
-            prompt_parts.append("日本語のライブ配信。")
-            if initial_prompt.strip():
-                cleaned_hint = initial_prompt.strip().rstrip("。、,. ") + "。"
-                prompt_parts.append(cleaned_hint)
-        elif initial_prompt.strip():
-            prompt_parts.append(initial_prompt.strip())
-        full_prompt = " ".join(prompt_parts) if prompt_parts else None
-        eff_hotwords = hotwords.strip() or None
-
-        segments, info = self._model.transcribe(
-            padded_audio,
-            language=whisper_lang,
-            beam_size=1 if fast_preview else 5,
-            best_of=1,
-            patience=1.0,
-            temperature=0.0 if fast_preview else (0.0, 0.2),
-            repetition_penalty=1.10,
-            no_repeat_ngram_size=3,
-            compression_ratio_threshold=2.4,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            no_speech_threshold=0.90,
-            initial_prompt=full_prompt,
-            hotwords=eff_hotwords,
-        )
-
-        detected_lang = whisper_lang or getattr(info, "language", "ja") or "ja"
-        texts: list[str] = []
-        logprobs: list[float] = []
-        for seg in segments:
-            seg_text = seg.text.strip()
-            if self._is_hallucination(seg_text, seg.avg_logprob, seg.no_speech_prob):
-                continue
-            texts.append(seg_text)
-            logprobs.append(float(seg.avg_logprob))
-
-        elapsed_ms = int((time.perf_counter() - t0) * 1000)
-        joiner = " " if detected_lang == "en" else ""
-        final_text = joiner.join(texts).strip()
-        mean_lp = sum(logprobs) / len(logprobs) if logprobs else 0.0
-        return ASRResult(
-            text=final_text,
-            elapsed_ms=elapsed_ms,
-            filtered=(not final_text),
-            avg_logprob=mean_lp,
-            language=detected_lang,
-        )
+ def __init__(s,model_name="large-v3-turbo",device="cuda",compute_type="float16",filter_singing_hallucinations=True):
+  s.__dict__.update(locals());s.__dict__.pop("s");s._m=s._tk=s._sv=s._sf=None;s._nm=128
+ def unload(s):s._m=s._tk=s._sv=None;gc.collect()
+ def reload(s,new_model_name):s.unload();s.model_name=new_model_name;s.load()
+ def load(s):
+  if s.model_name=="sensevoice-small":s._sv=_SV(*ensure_sensevoice_model());s._m=s._tk=None;return
+  register_cuda_dlls();import ctranslate2 as ct;from tokenizers import Tokenizer
+  s._sv,s._sf=None,ct.StorageView.from_array;md=_rdir(s.model_name);pc=md/"preprocessor_config.json"
+  s._nm=int(json.loads(pc.read_text()).get("feature_size",128)) if pc.exists() else 128
+  s._tk=Tokenizer.from_file(str(md/"tokenizer.json"))
+  for dv,cp in (s.device,s.compute_type),("cpu","int8"):
+   try:s._m=ct.models.Whisper(str(md),dv,compute_type=cp);s.device,s.compute_type=dv,cp;return
+   except Exception:
+    if dv=="cpu":raise
+ def _clean(s,text):
+  c=text.strip()
+  return _NT.sub("",c).strip() if s.filter_singing_hallucinations else c
+ def _is_hallucination(s,text,avg_logprob,no_speech_prob):
+  c,lp,ns=s._clean(text),avg_logprob,no_speech_prob
+  return (not c or "\ufffd" in c or lp<-1.25 or lp<-1.05 and ns>=.25 or bool(_OP.match(c)) or _zr(c)>2.4
+   or ns>.9 or ns>.6 and lp<-1 or ns>.85 and lp<-.85 or len(c)<=2 and (lp<-1.1 or lp<-.85 and ns>=.25)
+   or c in _HE or any(x in c for x in _HS) or bool(s.filter_singing_hallucinations and _SG.search(c)))
+ def transcribe(s,audio_16k,initial_prompt="",hotwords="",fast_preview=False,language="ja"):
+  if s._m is None and s._sv is None:s.load()
+  t0,ih,R=time.perf_counter(),s._is_hallucination,ASRResult;el=lambda:int((time.perf_counter()-t0)*1e3)
+  sv=s._sv;le=language in ("ja","en");enh=enhance_voice_for_asr(audio_16k,boost_db=.5 if sv else 2.)
+  if not enh.size or float(n.sqrt(n.mean(enh*enh)))<4e-4:return R("",el(),True,-9.,language if le else "ja")
+  pd=n.zeros(2400 if sv else 1920,F);wav=C([pd,enh,pd])
+  if sv:
+   raw,lp=sv.decode(wav,language if le else "auto")
+   lg=ml.group(1) if (ml:=_LT.search(raw)) else (language if le else "ja");cl=s._clean(_ST.sub("",raw))
+   return R("",el(),True,lp,lg) if (_NS.search(raw) and not cl) or ih(cl,lp,0.) else R(cl,el(),False,lp,lg)
+  m,tk=s._m,s._tk;mel=_lmel(wav,s._nm);tr=mel.shape[1]
+  tp=min(3000,max(1000,tr+16+((tr+16)&1))) if fast_preview else 3000
+  ft=n.zeros((1,s._nm,tp),F) if tr<tp else n.ascontiguousarray(mel[None,:,:tp],F)
+  if tr<tp:ft[0,:,:tr]=mel
+  enc=m.encode(s._sf(ft));lg=language if le else m.detect_language(enc)[0][0][0].strip("<|>")
+  tid=lambda t:tk.token_to_id(f"<|{t}|>")
+  pr=[i for k in ("startoftranscript",lg,"transcribe","notimestamps") if (i:=tid(k)) is not None]
+  ml=min(448,len(pr)+max(24,min(160,audio_16k.size*9//8000+8)))
+  dec=lambda bm:(r:=m.generate(enc,[pr],beam_size=bm,max_length=ml,repetition_penalty=1.1,no_repeat_ngram_size=3,return_scores=1,return_no_speech_prob=1)[0]) and (tk.decode(r.sequences_ids[0],skip_special_tokens=True).strip(),float(r.scores[0]),float(r.no_speech_prob))
+  tx,lp,nsp=dec(1)
+  if not fast_preview and nsp<.8 and lp>=-1.6 and (lp<-.75 or _zr(tx)>2.4):
+   tx2,lp2,nsp2=dec(5)
+   if not ih(tx2,lp2,nsp2) and (ih(tx,lp,nsp) or lp2>lp):tx,lp,nsp=tx2,lp2,nsp2
+  tx=s._clean(tx);return R("",el(),True,lp,lg) if ih(tx,lp,nsp) else R(tx,el(),False,lp,lg)

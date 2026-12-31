@@ -14,6 +14,7 @@ config.json
 PROGRESS.md
 研發歷程.md
 可修改地方.txt
+tasks/
 
 # Excel temporary lock files
 ~$*.xlsx

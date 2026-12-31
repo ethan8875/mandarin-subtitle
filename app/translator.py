@@ -1,319 +1,131 @@
-"""極速純文字串流翻譯引擎：支援本機 Ollama（無 JSON Schema 開銷、固定 num_ctx 不重載）與雲端 OpenAI-compatible API。"""
-from __future__ import annotations
-
 from collections import deque
-import json
-import re
-import threading
-import time
-from typing import Callable
-
-import requests
-
-from app.glossary import GlossaryManager
-
-THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
-SPECIAL_TOKEN_RE = re.compile(r"<\|[^|]+\|>")
-CMD_LEAK_RE = re.compile(r"\s*/+\s*(?:no_)?(?:think|speak|talk|reply|output|translate)\b.*$", re.IGNORECASE)
-MULTI_SLASH_RE = re.compile(r"/{2,}|\\{2,}")
-REFINE_TAG = "[修正前句]"
-
-SYSTEM_PROMPT = """你是一位專精日本 VTuber 與多語實況直播的即時口譯字幕員。
-請將以下語音辨識句子翻譯成自然、口語、道地的台灣繁體中文。
-
-規則：
-1. 第一行只輸出「目前這句」的繁體中文翻譯本身，絕對不要加解釋、引號、斜線多重翻譯（只選最自然的一個詞）。
-2. 【人名保留日文原樣】：所有 VTuber 與日本成員的名字一律維持日文，不要翻成中文！
-   - 唸全名留全名（例如「猫汰つな」）；只唸名字或暱稱留那個稱呼（例如「つな」「ぺこら」）；只唸姓氏留姓氏。
-3. 保留直播口語語氣與情緒，依上下文自然修正語音辨識偶爾出現的同音錯字。
-4. 若提供「專有名詞對照表」，必須遵守指定的單一詞彙。
-5. 上一句可能是半句先翻譯的。只有當「目前這句」明顯揭露上一句意思翻錯、或需要補齊關鍵語意時，才在第二行輸出：[修正前句] 修正後的完整繁中譯文（不要加任何說明、前綴字或重複日文原文）。如果上一句大致正確就絕對不要輸出第二行。"""
-
-
-def list_ollama_models(base_url: str = "http://127.0.0.1:11434", timeout: float = 1.0) -> list[str]:
+import http.client as hc,json,re,ssl,threading,time
+from urllib.parse import urlsplit
+rc,jl=re.compile,json.loads
+_RT=rc(r"<think>[\s\S]*?</think>|<\|[^|]+\|>|/{2,}|\\{2,}|\s*/+\s*(?:no_)?(?:think|speak|talk|reply|output|translate)\b.*$",re.I|re.M)
+_META=rc(r"(?:修正後的(?:繁體|繁中)?(?:中文)?(?:譯文|翻譯|上一句)|修正後(?:的上一句)?|最終(?:繁體中文)?(?:譯文|翻譯))[：:]")
+_PFX=rc(r"^(?:(?:(?:(?:繁體)?中文|繁中|國語|口語)?(?:譯文|翻譯)|繁中|中文|修正後(?:的上一句)?)[：:]\s*)+")
+_NOTE,_NP,_KANA,REFINE_TAG,_DU=rc(r"[（(](?:註|注|說明|補充|備註|譯註)[：:][^）)]*(?:[）)]|$)"),rc(r"[\W_]+"),rc(r"[\u3040-\u309F\u30A0-\u30FF]"),"[修正前句]","http://127.0.0.1:11434"
+_P0,_P2="你是日本VTuber與多語直播即時口譯字幕員，請將[本句]譯成自然道地的台灣繁體中文口語（禁中國用語）。\n","\n2. 日本人名與暱稱維持日文原樣（念全名留全名、念暱稱留暱稱）。\n3. 依語境自然解讀ASR同音字並遵守詞彙表指定譯詞。"
+SYSTEM_PROMPT=SYSTEM_PROMPT_SIMPLE=_P0+"1. 只輸出該句自然道地的台灣繁體中文口語翻譯，絕對不要加任何前綴、解釋、引號、斜線、括號備註或換行。"+_P2
+SYSTEM_PROMPT_REFINE=_P0+"1. 第一行只輸出本句繁體中文翻譯，禁前綴、解釋、引號、斜線與括號備註。"+_P2+"\n4. 只有當本句明顯揭露前一句中文翻錯時，才在第二行輸出：[修正前句] 修正後的繁中譯文（必須是繁體中文，嚴禁輸出日文原文）；若前句沒錯絕不輸出第二行。"
+_ST="</think>|<|im_end|>|<|endoftext|>|/no_think|/no_speak|/ no_think|/ no_speak|///".split("|")
+_D=lambda b:b.decode(errors="replace")
+class HTTPStatusError(RuntimeError):
+ def __init__(s,status,body=""):super().__init__(f"HTTP {status}:{body[:200]}");s.status=status
+class KeepAliveClient:
+ def __init__(s):s._l,s._c,s._x=threading.Lock(),{},ssl.create_default_context()
+ def _d(s,k):
+  try:s._c.pop(k).close()
+  except Exception:pass
+ def stream_lines(s,method,url,body=None,headers=None,timeout=(5.,20.),cancel_event=None):
+  p=urlsplit(url);hs=p.scheme=="https";k=(hs,p.hostname or "127.0.0.1",p.port or (443 if hs else 80))
+  pt=(p.path or "/")+(p.query and "?"+p.query);t0,t1=timeout
+  pl=json.dumps(body,ensure_ascii=False).encode() if body is not None else None
+  hd={"Connection":"keep-alive",**(headers or {})};ic=lambda:cancel_event and cancel_event.is_set()
+  if pl:hd.setdefault("Content-Type","application/json")
+  with s._l:
+   for a in 0,1:
+    yd=0
     try:
-        resp = requests.get(f"{base_url.rstrip('/')}/api/tags", timeout=timeout)
-        resp.raise_for_status()
-        data = resp.json()
-        return [m["name"] for m in data.get("models", []) if "name" in m]
-    except Exception:
-        return []
-
-
+     if not (c:=s._c.get(k)):c=s._c[k]=hc.HTTPSConnection(k[1],k[2],timeout=t0,context=s._x) if hs else hc.HTTPConnection(k[1],k[2],t0)
+     else:c.timeout=t0;c.sock and c.sock.settimeout(t0)
+     c.request(method,pt,pl,hd);rp=c.getresponse();c.sock and c.sock.settimeout(t1)
+     if rp.status>=400:raise HTTPStatusError(rp.status,_D(rp.read()))
+     while not ic() and (rw:=rp.readline()):yd=1;yield _D(rw).rstrip("\r\n")
+     if ic():s._d(k)
+     return
+    except (hc.HTTPException,OSError):
+     s._d(k)
+     if a or yd:raise
+def list_ollama_models(base_url=_DU,timeout=1.):
+ c=KeepAliveClient()
+ try:return [m["name"] for m in jl("".join(c.stream_lines("GET",base_url.rstrip("/")+"/api/tags",timeout=(timeout,timeout)))).get("models",[]) if "name" in m]
+ except Exception:return []
+ finally:c._d(next(iter(c._c),None))
 class OllamaTranslator:
-    """純文字極速串流翻譯（最低首字延遲 TTFT），支援本機 Ollama 與雲端 OpenAI-compatible API。"""
-
-    def __init__(
-        self,
-        backend: str = "ollama",
-        base_url: str = "http://127.0.0.1:11434",
-        model: str = "qwen3:4b-instruct-2507-q4_K_M",
-        cloud_api_url: str = "https://generativelanguage.googleapis.com/v1beta/openai",
-        cloud_api_key: str = "",
-        cloud_api_model: str = "gemini-2.5-flash",
-        glossary: GlossaryManager | None = None,
-        context_size: int = 2,
-        disable_thinking: bool = True,
-        retroactive_refine: bool = True,
-    ) -> None:
-        self.backend = backend
-        self.base_url = base_url.rstrip("/")
-        self.model = model
-        self.cloud_api_url = cloud_api_url.rstrip("/")
-        self.cloud_api_key = cloud_api_key
-        self.cloud_api_model = cloud_api_model
-        self.glossary = glossary
-        self.context_size = max(0, context_size)
-        self.disable_thinking = disable_thinking
-        self.retroactive_refine = retroactive_refine
-        self.auto_title_hint: str = ""
-        self.glossary_enabled = True
-        self._history: deque[tuple[str, str]] = deque(maxlen=max(2, context_size))
-        self._session = requests.Session()
-
-    @property
-    def active_model_label(self) -> str:
-        return self.cloud_api_model if self.backend == "cloud_api" else self.model
-
-    def clear_history(self) -> None:
-        self._history.clear()
-
-    def _build_user_prompt(self, jp_text: str, low_confidence: bool = False) -> str:
-        """靜態 → 半靜態 → 動態順序排版，最大化 Ollama KV-Cache 前綴命中率。"""
-        parts: list[str] = []
-        pinned_sources: set[str] = set()
-
-        if self.auto_title_hint.strip():
-            parts.append(f"【目前直播標題】{self.auto_title_hint.strip()}")
-            if self.glossary_enabled and self.glossary is not None:
-                pinned = self.glossary.match(self.auto_title_hint, max_entries=8)
-                if pinned:
-                    pinned_sources = {e.source for e in pinned}
-                    parts.append("【本場固定名詞】\n" + self.glossary.format_for_prompt(pinned))
-
-        if self.context_size > 0 and self._history:
-            ctx_lines = [f"原：{jp}\n中：{zh}" for jp, zh in list(self._history)[-self.context_size :]]
-            parts.append("【前文脈絡】\n" + "\n".join(ctx_lines))
-
-        if self.glossary_enabled and self.glossary is not None:
-            ctx_jp = [jp for jp, _ in self._history]
-            matched = [
-                e for e in self.glossary.match(jp_text, context_texts=ctx_jp, max_entries=10)
-                if e.source not in pinned_sources
-            ]
-            if matched:
-                parts.append("【本句相關名詞】\n" + self.glossary.format_for_prompt(matched[:6]))
-
-        if low_confidence:
-            parts.append(f"【目前這句（請留意同音錯字並自然翻譯）】\n{jp_text}")
-        else:
-            parts.append(f"【目前這句】\n{jp_text}")
-        return "\n\n".join(parts)
-
-    @staticmethod
-    def _strip_think(text: str) -> str:
-        cleaned = THINK_BLOCK_RE.sub("", text)
-        if "<think>" in cleaned:
-            cleaned = cleaned.split("<think>", 1)[0]
-        cleaned = SPECIAL_TOKEN_RE.sub("", cleaned)
-        cleaned = MULTI_SLASH_RE.sub("", cleaned)
-        return cleaned
-
-    @classmethod
-    def _clean_line(cls, line: str) -> str:
-        line = CMD_LEAK_RE.sub("", line)
-        line = MULTI_SLASH_RE.sub("", line)
-        return line.strip(" /\\「」\"'")
-
-    @classmethod
-    def _parse_response(cls, raw: str, allow_refine: bool, prev_zh: str = "") -> tuple[str, str | None]:
-        cleaned = cls._strip_think(raw).strip()
-        if not cleaned:
-            return "", None
-
-        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
-        if not lines:
-            return "", None
-
-        current_zh = cls._clean_line(lines[0])
-        refined_prev: str | None = None
-        if allow_refine and len(lines) >= 2:
-            for ln in lines[1:]:
-                if REFINE_TAG in ln:
-                    candidate = ln.split(REFINE_TAG, 1)[1].strip(" ：:")
-                    # 防止小模型偶爾重複「修正後的上一句：」標籤
-                    for bad_prefix in ("修正後的上一句：", "修正後的上一句:", "修正後：", "修正後:"):
-                        if bad_prefix in candidate:
-                            candidate = candidate.split(bad_prefix, 1)[1].strip()
-                    candidate = cls._clean_line(candidate)
-                    # 若修正結果為空、與原句相同、或誤把本句貼成前句，則忽略不亂改
-                    if candidate and candidate != prev_zh and candidate != current_zh:
-                        refined_prev = candidate
-                    break
-        return current_zh, refined_prev
-
-    def translate_stream(
-        self,
-        jp_text: str,
-        on_partial: Callable[[str], None] | None = None,
-        low_confidence: bool = False,
-        cancel_event: threading.Event | None = None,
-    ) -> tuple[str, str | None, int]:
-        """純文字極速串流翻譯，回傳 (繁中翻譯 zh, 修正前句或 None, 耗時毫秒)。"""
-        t0 = time.perf_counter()
-        can_refine = self.retroactive_refine and len(self._history) >= 1
-        user_prompt = self._build_user_prompt(jp_text, low_confidence=low_confidence)
-
-        if self.backend == "cloud_api":
-            accumulated, err = self._call_cloud_api(user_prompt, on_partial, cancel_event)
-        else:
-            accumulated, err = self._call_ollama(user_prompt, on_partial, cancel_event)
-
-        if err:
-            return f"[翻譯連線錯誤：{err}]", None, int((time.perf_counter() - t0) * 1000)
-
-        if cancel_event is not None and cancel_event.is_set():
-            return "", None, int((time.perf_counter() - t0) * 1000)
-
-        prev_zh = self._history[-1][1] if self._history else ""
-        final_zh, refined_prev = self._parse_response(accumulated, allow_refine=can_refine, prev_zh=prev_zh)
-
-        if refined_prev and self._history:
-            prev_jp, _ = self._history[-1]
-            self._history[-1] = (prev_jp, refined_prev)
-        if final_zh:
-            self._history.append((jp_text, final_zh))
-
-        elapsed = int((time.perf_counter() - t0) * 1000)
-        return final_zh, refined_prev, elapsed
-
-    def _call_ollama(
-        self,
-        user_prompt: str,
-        on_partial: Callable[[str], None] | None,
-        cancel_event: threading.Event | None,
-    ) -> tuple[str, str | None]:
-        messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
-        ]
-        # 非 instruct 版 Qwen3（如 qwen3:4b）的 Ollama template 會強制補上 <think>，
-        # 透過 assistant prefill 空思考區塊減少偷跑思考
-        model_l = self.model.lower()
-        if self.disable_thinking and "qwen3" in model_l and "instruct" not in model_l:
-            messages.append({"role": "assistant", "content": "<think>\n\n</think>\n\n"})
-
-        payload: dict = {
-            "model": self.model,
-            "messages": messages,
-            "stream": True,
-            "options": {
-                "temperature": 0.25,
-                "num_ctx": 2048,
-                "num_predict": 160,
-                "repeat_penalty": 1.15,
-                "stop": ["</think>", "<|im_end|>", "<|endoftext|>", "/no_think", "/no_speak", "/ no_think", "/ no_speak", "///"],
-            },
-            "keep_alive": "60m",
-        }
-        if self.disable_thinking:
-            payload["think"] = False
-
-        try:
-            return self._run_ollama_stream(payload, on_partial, cancel_event), None
-        except requests.HTTPError as exc:
-            if exc.response is not None and exc.response.status_code == 400 and "think" in payload:
-                payload.pop("think", None)
-                try:
-                    return self._run_ollama_stream(payload, on_partial, cancel_event), None
-                except Exception as exc2:
-                    return "", str(exc2)
-            return "", str(exc)
-        except Exception as exc:
-            if cancel_event is not None and cancel_event.is_set():
-                return "", None
-            return "", str(exc)
-
-    def _run_ollama_stream(
-        self,
-        payload: dict,
-        on_partial: Callable[[str], None] | None,
-        cancel_event: threading.Event | None,
-    ) -> str:
-        accumulated = ""
-        last_emitted = ""
-        with self._session.post(
-            f"{self.base_url}/api/chat",
-            json=payload,
-            stream=True,
-            timeout=(5, 20),
-        ) as resp:
-            resp.raise_for_status()
-            for line in resp.iter_lines(decode_unicode=True):
-                if cancel_event is not None and cancel_event.is_set():
-                    break
-                if not line:
-                    continue
-                data = json.loads(line)
-                chunk = data.get("message", {}).get("content", "")
-                if chunk:
-                    accumulated += chunk
-                    if on_partial:
-                        preview, _ = self._parse_response(accumulated, allow_refine=False)
-                        if preview and preview != last_emitted and REFINE_TAG not in preview:
-                            last_emitted = preview
-                            on_partial(preview)
-                if data.get("done"):
-                    break
-        return accumulated
-
-    def _call_cloud_api(
-        self,
-        user_prompt: str,
-        on_partial: Callable[[str], None] | None,
-        cancel_event: threading.Event | None,
-    ) -> tuple[str, str | None]:
-        if not self.cloud_api_key.strip():
-            return "", "請先在設定面板填入雲端 API Key"
-        url = f"{self.cloud_api_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.cloud_api_key.strip()}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": self.cloud_api_model.strip(),
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": 0.25,
-            "max_tokens": 160,
-            "stream": True,
-        }
-        accumulated = ""
-        last_emitted = ""
-        try:
-            with self._session.post(url, headers=headers, json=payload, stream=True, timeout=(6, 20)) as resp:
-                resp.raise_for_status()
-                for line in resp.iter_lines(decode_unicode=True):
-                    if cancel_event is not None and cancel_event.is_set():
-                        break
-                    if not line or not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    data = json.loads(data_str)
-                    delta = data.get("choices", [{}])[0].get("delta", {}).get("content", "")
-                    if delta:
-                        accumulated += delta
-                        if on_partial:
-                            preview, _ = self._parse_response(accumulated, allow_refine=False)
-                            if preview and preview != last_emitted and REFINE_TAG not in preview:
-                                last_emitted = preview
-                                on_partial(preview)
-            return accumulated, None
-        except Exception as exc:
-            if cancel_event is not None and cancel_event.is_set():
-                return "", None
-            return "", str(exc)
+ auto_title_hint,glossary_enabled="",True
+ def __init__(s,backend="ollama",base_url=_DU,model="qwen3:4b-instruct-2507-q4_K_M",
+  cloud_api_url="https://generativelanguage.googleapis.com/v1beta/openai",cloud_api_key="",
+  cloud_api_model="gemini-2.5-flash",glossary=None,context_size=2,disable_thinking=True,retroactive_refine=False):
+  s.__dict__.update(locals());s.__dict__.pop("s")
+  s.base_url,s.cloud_api_url,s.context_size=base_url.rstrip("/"),cloud_api_url.rstrip("/"),max(0,context_size)
+  s._h,s._c,s._t=deque(maxlen=max(2,s.context_size)),KeepAliveClient(),None
+ @property
+ def active_model_label(s):return s.cloud_api_model if s.backend=="cloud_api" else s.model
+ def clear_history(s):s._h.clear()
+ def _build_user_prompt(s,jp_text,low_confidence=False):
+  t,g,h=s.auto_title_hint.strip(),s.glossary,s._h;ge=s.glossary_enabled and g;k=(t,bool(ge),id(g),len(g.entries) if g else 0)
+  if s._t and s._t[0]==k:bp,sr=s._t[1:]
+  else:
+   bp,sr=[],set()
+   if t:
+    bp.append(f"[標題]{t}")
+    if ge and (pn:=g.match(t,None,"",8)):sr={e.source for e in pn};bp.append("[名詞]\n"+g.format_for_prompt(pn))
+   s._t=(k,bp,sr)
+  ps=[*bp]
+  if (cs:=s.context_size) and h:ps.append("[前文]\n"+"\n".join(f"原:{j}\n中:{z}" for j,z in list(h)[-cs:]))
+  if ge and (mt:=[e for e in g.match(jp_text,[j for j,_ in h],"",10) if e.source not in sr]):ps.append("[相關]\n"+g.format_for_prompt(mt[:6]))
+  return "\n\n".join((*ps,f"[本句{'(同音)' if low_confidence else ''}]\n{jp_text}"))
+ @classmethod
+ def _parse_response(c,raw,allow_refine,prev_zh="",prev_jp="",cur_jp="",keep_names=()):
+  def cl(t):
+   t=_NOTE.sub("",t).strip()
+   if _META.search(t):ps=_META.split(t);t=ps[-1].strip() or ps[0].strip()
+   return _PFX.sub("",t).strip(" /\\「」\"'").lstrip("：:").strip()
+  ls=[*filter(None,map(str.strip,_RT.sub("",raw).split("<think>",1)[0].splitlines()))]
+  if not ls:return "",None
+  cz,rf=cl(ls[0]),None;nb=_NP.sub("",cz);sb=set(nb)
+  for l in (ls[1:] if allow_refine else ()):
+   if REFINE_TAG in l:
+    if (cd:=cl(l.split(REFINE_TAG,1)[1])) and cd not in (prev_zh,cz,prev_jp,cur_jp):
+     na=_NP.sub("",cd);sa=set(na)
+     if not ((nb and nb in na) or (sa and sb and len(sa&sb)/min(len(sa),len(sb))>=.6)):
+      ck=cd
+      for nm in sorted(keep_names,key=len,reverse=True):ck=ck.replace(nm,"") if nm else ck
+      kc=len(_KANA.findall(ck))
+      if not (kc>=4 and kc/max(1,len(ck.replace(" ","")))>=.25):rf=cd
+    break
+  return cz,rf
+ def translate_stream(s,jp_text,on_partial=None,low_confidence=False,cancel_event=None):
+  t0,h,ce,op=time.perf_counter(),s._h,cancel_event,on_partial;ms=lambda:int((time.perf_counter()-t0)*1e3)
+  ic=lambda:ce and ce.is_set();cr=s.retroactive_refine and bool(h);sse=s.backend=="cloud_api"
+  M=lambda r,c:dict(role=r,content=c);msl=[M("system",SYSTEM_PROMPT_REFINE if cr else SYSTEM_PROMPT_SIMPLE),M("user",s._build_user_prompt(jp_text,low_confidence))]
+  pl=dict(messages=msl,stream=True)
+  try:
+   if sse:
+    if not (ak:=s.cloud_api_key.strip()):return "[無API Key]",None,ms()
+    u,hd,to=f"{s.cloud_api_url}/chat/completions",{"Authorization":f"Bearer {ak}"},(6.,20.)
+    pl.update(model=s.cloud_api_model.strip(),temperature=.25,max_tokens=160)
+   else:
+    ml,dt=s.model.lower(),s.disable_thinking
+    if dt and "qwen3" in ml and "instruct" not in ml:msl.append(M("assistant","<think>\n\n</think>\n\n"))
+    u,hd,to=f"{s.base_url}/api/chat",None,(5.,20.)
+    pl.update(model=s.model,keep_alive="60m",options=dict(temperature=.25,num_ctx=1024,num_predict=160,repeat_penalty=1.15,stop=_ST if cr else [*_ST,"\n"]))
+    if dt:pl["think"]=False
+   for _ in 0,1:
+    try:
+     acc,le,fz="","",0
+     for ln in s._c.stream_lines("POST",u,pl,hd,to,ce):
+      if not ln or sse and ln[:5]!="data:":continue
+      if sse and (ds:=ln[5:].strip())=="[DONE]":break
+      d=jl(ds if sse else ln)
+      if ch:=(d["choices"][0]["delta"] if sse else d.get("message",{})).get("content"):
+       acc+=ch
+       if op and not fz:
+        fz="\n" in acc
+        if (p:=s._parse_response(acc.split("\n",1)[0],0)[0]) and p!=le and REFINE_TAG not in p:le=p;op(p)
+      if not sse and d.get("done"):break
+     break
+    except HTTPStatusError as e:
+     if not sse and e.status==400 and "think" in pl:pl.pop("think")
+     else:raise
+  except Exception as e:
+   if not ic():return f"[錯:{e}]",None,ms()
+  if ic():return "",None,ms()
+  pj,pz=h[-1] if h else ("","")
+  kn=tuple(w for e in (s.glossary.match(pj,None,s.auto_title_hint,8) if s.glossary and pj else ()) if _KANA.search(e.target) for w in (e.target,e.source,*e.aliases) if w and _KANA.search(w) and (w in pj or w==e.target))
+  fz,rf=s._parse_response(acc,cr,pz,pj,jp_text,kn)
+  if rf and h:h[-1]=(h[-1][0],rf)
+  if fz:h.append((jp_text,fz))
+  return fz,rf,ms()

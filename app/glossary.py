@@ -1,265 +1,149 @@
-"""Excel VTuber/遊戲詞彙表載入、平假名讀音模糊校正（自動保留ちゃん/くん/さん敬稱）與動態關鍵字檢索。"""
-from __future__ import annotations
-
 from dataclasses import dataclass
 from pathlib import Path
+from posixpath import normpath as N
 import re
-
-import openpyxl
-
-_HONORIFICS = ("ちゃん", "くん", "さん", "たん", "さま", "様", "先輩", "氏")
-_KAKASI = None
-
-
-def _get_kakasi():
-    global _KAKASI
-    if _KAKASI is None:
-        try:
-            import pykakasi
-
-            _KAKASI = pykakasi.kakasi()
-        except Exception:
-            _KAKASI = False
-    return _KAKASI if _KAKASI is not False else None
-
-
-def _to_hiragana(text: str) -> str:
-    kks = _get_kakasi()
-    if kks is None or not text:
-        return text
-    return "".join(item.get("hira", item.get("orig", "")) for item in kks.convert(text))
-
-
+from xml.etree.ElementTree import fromstring as X
+from zipfile import ZipFile as Z
+_O="http://schemas.openxmlformats.org/";_NM,_NR=f"{{{_O}spreadsheetml/2006/main}}",f"{{{_O}officeDocument/2006/relationships}}"
+_K2H=str.maketrans({**{c:c-96 for c in range(12449,12535)},**dict(zip(map(ord,"ゑゐヱヰヴ"),map(ord,"えいえいゔ")))})
+_KV={chr(12353+i):v for i,v in enumerate("aaiiuueeooaaiiuueeooaaiiuueeooaaii.uueeooaiueoaaaiiiuuueeeoooaiueoaauuooaiueo.a..o.") if v!="."}
+_VM=dict(zip("ぁぃぇぉ","ばびべぼ"));_SP="・･ 　"
+_RO=dict(sorted((x.split(":") for x in ("儒烏風亭:じゅうふうてい 虎金妃笑虎:こがねいにこ 一条莉々華:いちじょうりりか 博衣:はくい 紫咲:むらさき 紫宮:しのみや 宝鐘:ほうしょう 風真:かざま 白上:しらかみ 兎田:うさだ 兎咲:とさき 沙花叉:さかまた 水宮枢:みずみやすう 輪堂千速:りんどうちはや 癒月:ゆづき 大神:おおかみ 音乃瀬奏:おとのせかなで 神成:かみなり 甘結:あまゆい 火威青:ひおどしあお 綺々羅々:ききらら 千燈:せんどう 月ノ美兎:つきのみと 樋口楓:ひぐちかえで 静凛:しずかりん 宇志海:うしみ 家長:いえなが 物述有栖:もののべありす 文野環:ふみのたまき ギルザレンIII世:ぎるざれんさんせい 剣持刀也:けんもちとうや 森中花咲:もりなかかざき 叶:かなえ 笹木咲:ささきさく 椎名唯華:しいなゆいか 花畑:はなばたけ 社築:やしろきずく 鈴木勝:すずきまさる 緑仙:りゅーしぇん 神田笑一:かんだしょういち 桜凛月:さくらりつき 町田ちま:まちたちま 夢追翔:ゆめおいかける 葉山舞鈴:はやままりん 葉加瀬冬雪:はかせふゆき 天宮:あまみや 健屋花那:すこやかな 山神:やまがみ 魔使:まつかい ましろ爻:ましろめめ 弦月藤士郎:げんづきとうじろう 甲斐田晴:かいだはる 周央:すおう 天ヶ瀬:あまがせ 海妹四葉:うみせよつは 壱百満天原:ひゃくまんてんばら 風楽奏斗:ふうらかなと 渡会雲雀:わたらいひばり 小清水透:こしみずとおる 佐伯イッテツ:さいきいってつ 緋八:ひばち 星導:ほしるべ 小柳:こやなぎ 立伝都々:たちつてとと 魁星:かいせい 司賀:しが 珠乃井:たまのい 梢桃音:こずえもね 雲母:きらら 酒寄颯馬:さかよりそうま 一橋綾人:ひとつばしあやと 十河:とがわ 夜牛詩乃:やぎゅうしの 皇れお:すめらぎれお えま★おうがすと:えまおうがすと フレン・E・ルスタリオ:ふれんいーるすたりお 七次元生徒会:ななじげんせいとかい いずれ菖蒲か杜若:いずれあやめかかきつばた 今宵、××と夢を見る。:こよい、すぴねるとゆめをみる。 世怜音女学院:せれいねじょがくいん エデン組:えでんぐみ 咎人:とがびと 夜王国:ないときんぐだむ 紅ズワイガニ:べにずわいがに").split()),key=lambda kv:len(kv[0]),reverse=True))
+_KK,_KJ=None,re.compile(r"[\u4e00-\u9fff]")
+def _kk():
+ global _KK
+ if _KK is None:
+  try:import pykakasi;_KK=pykakasi.kakasi()
+  except Exception:_KK=False
+ return _KK
+def _rd(src):
+ for k,v in _RO.items():
+  if src.startswith(k):return v+(_rd(r) if (r:=src[len(k):]) and _KJ.search(r) else r)
+ return "".join(x.get("hira",x.get("orig","")) for x in kk.convert(src)) if src and (kk:=_kk()) else src
+def _feed(s,pos,o,st,en,sp=None):
+ h=s.translate(_K2H);i,n=0,len(h)
+ while i<n:
+  c,d=h[i],1
+  if c in _SP:i+=1;continue
+  if c=="ゔ":c,d=(_VM[h[i+1]],2) if i+1<n and h[i+1] in _VM else ("ぶ",1)
+  a,b=sp or (pos+i,pos+i+d)
+  if c=="ー":
+   if en:en[-1]=b
+  elif c in "あいうえお" and o and _KV.get(o[-1])==_KV[c]:en[-1]=b
+  else:o.append(c);st.append(a);en.append(b)
+  i+=d
+def _smap(s):o,st,en=[],[],[];_feed(s,0,o,st,en);return "".join(o),st,en
+def _kmap(s):
+ if not _KJ.search(s) or not (kk:=_kk()):return _smap(s)
+ o,st,en,p=[],[],[],0
+ for it in kk.convert(s):
+  if not (og:=it.get("orig","")):continue
+  if _KJ.search(og):
+   ko,kh,tl=og,it.get("hira",og),""
+   while ko and kh and not _KJ.search(ko[-1]) and kh.endswith(oh:=ko[-1].translate(_K2H)):tl,ko,kh=ko[-1]+tl,ko[:-1],kh[:-len(oh)]
+   if ko:_feed(kh,p,o,st,en,(p,p+len(ko)))
+   if tl:_feed(tl,p+len(ko),o,st,en)
+  else:_feed(og,p,o,st,en)
+  p+=len(og)
+ return "".join(o),st,en
+_to_skeleton=lambda s:_smap(s)[0]
+def _tre(ws):
+ if not ws:return None
+ rt={}
+ for w in sorted(ws,key=len,reverse=True):
+  n=rt
+  for c in w:n=n.setdefault(c,{})
+  n[""]=1
+ def em(n):
+  if not (ks:=[(k,v) for k,v in n.items() if k]):return ""
+  a=[re.escape(k)+em(v) for k,v in ks]
+  return f"(?:{'|'.join(a)}{'|' if '' in n else ''})" if len(a)>1 or "" in n else a[0]
+ return re.compile(em(rt))
+def _ci(r):
+ i=0
+ for c in r:
+  if c.isalpha():i=i*26+(ord(c)&31)
+  else:break
+ return max(0,i-1)
+def read_xlsx(path):
+ nm,x=_NM,"xl/";it=lambda e:"".join(t.text or "" for t in e.iter(nm+"t"))
+ with Z(path) as zf:
+  ns,rd=set(zf.namelist()),lambda f:X(zf.read(f))
+  ss,xr=x+"sharedStrings.xml",x+"_rels/workbook.xml.rels"
+  sh=[it(s) for s in rd(ss).iter(nm+"si")] if ss in ns else []
+  rl={r.get("Id"):N(t if t[:3]==x else x+t) for r in (rd(xr) if xr in ns else ()) for t in (r.get("Target","").lstrip("/"),)}
+  out=[]
+  for s in rd(x+"workbook.xml").iter(nm+"sheet"):
+   if (tg:=rl.get(s.get(_NR+"id"))) not in ns:continue
+   rows=[]
+   for rw in rd(tg).iter(nm+"row"):
+    vs,mc={},-1
+    for c in rw.iter(nm+"c"):
+     ci=_ci(cr) if (cr:=c.get("r")) else mc+1;ct=c.get("t");v=c.find(nm+"v");rv="" if v is None or v.text is None else v.text
+     vs[ci]=it(el) if ct=="inlineStr" and (el:=c.find(nm+"is")) is not None else (sh[int(rv)] if ct=="s" and rv else (("TRUE" if rv=="1" else "FALSE") if ct=="b" else rv))
+     mc=max(mc,ci)
+    rows.append([vs.get(k,"") for k in range(mc+1)] if mc>=0 else [])
+   out.append((s.get("name",""),rows))
+  return out
 @dataclass(frozen=True)
 class GlossaryEntry:
-    source: str
-    aliases: tuple[str, ...]
-    target: str
-    note: str
-    category: str
-
-
+ source:str;aliases:tuple[str,...];target:str;note:str;category:str
 class GlossaryManager:
-    """
-    自動掃描 glossary/ 資料夾內所有 .xlsx 檔案：
-    - 含「校正/修正」字樣的工作表：直接取代常見聽錯字。
-    - Hololive / VSPO 成員表：自動建立平假名讀音索引，即使 ASR 把漢字寫錯（例如「猫田つなちゃん」），
-      也能 <0.5ms 自動修成「猫汰つなちゃん」並完整保留敬稱（ちゃん/くん/さん/たん/様），不需在 Excel 窮舉敬稱。
-    """
-
-    def __init__(self, glossary_dir_or_file: str | Path) -> None:
-        self.path = Path(glossary_dir_or_file)
-        self.entries: list[GlossaryEntry] = []
-        self.loaded_files: list[str] = []
-        self._keyword_index: list[tuple[str, int]] = []
-        self._jp_corrections: list[tuple[str, str]] = []
-        # (hiragana_reading, canonical_jp_name) — 僅收錄讀音 >= 4 字的成員全名，避免短詞誤改
-        self._phonetic_names: list[tuple[str, str]] = []
-        self.load()
-
-    def _iter_excel_files(self) -> list[Path]:
-        if not self.path.exists():
-            return []
-        if self.path.is_file() and self.path.suffix.lower() == ".xlsx":
-            return [self.path]
-        if self.path.is_dir():
-            return sorted(
-                p for p in self.path.glob("*.xlsx")
-                if not p.name.startswith("~$")
-            )
-        return []
-
-    def load(self) -> int:
-        self.entries.clear()
-        self.loaded_files.clear()
-        self._keyword_index.clear()
-        self._jp_corrections.clear()
-        self._phonetic_names.clear()
-        seen_corr: set[str] = set()
-        seen_phonetic: set[str] = set()
-
-        for xlsx_path in self._iter_excel_files():
-            try:
-                wb = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
-            except Exception:
-                continue
-            self.loaded_files.append(xlsx_path.name)
-            try:
-                for sheet_name in wb.sheetnames:
-                    ws = wb[sheet_name]
-                    is_correction_sheet = ("校正" in sheet_name) or ("修正" in sheet_name)
-                    is_member_sheet = any(k in sheet_name.lower() for k in ("hololive", "vspo"))
-                    for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
-                        if row_idx == 1:
-                            continue
-                        if not row or not row[0] or not row[2]:
-                            continue
-                        src = str(row[0]).strip()
-                        if src.startswith("（範例）") or src.startswith("(範例)"):
-                            continue
-                        alias_raw = str(row[1]).strip() if len(row) > 1 and row[1] else ""
-                        target = str(row[2]).strip()
-                        note = str(row[3]).strip() if len(row) > 3 and row[3] else ""
-
-                        aliases = tuple(
-                            a.strip()
-                            for a in re.split(r"[,，、/]", alias_raw)
-                            if a.strip()
-                        )
-
-                        if is_correction_sheet:
-                            for wrong in (src, *aliases):
-                                if wrong and wrong != target and wrong not in seen_corr:
-                                    seen_corr.add(wrong)
-                                    self._jp_corrections.append((wrong, target))
-                            continue
-
-                        idx = len(self.entries)
-                        entry = GlossaryEntry(
-                            source=src,
-                            aliases=aliases,
-                            target=target,
-                            note=note,
-                            category=f"{xlsx_path.stem}/{sheet_name}",
-                        )
-                        self.entries.append(entry)
-
-                        # 自動為 Hololive / VSPO 成員建立平假名讀音索引（用於同音錯字自動校正）
-                        if is_member_sheet and src == target and not src.isascii():
-                            hira = _to_hiragana(src)
-                            if len(hira) >= 4 and hira not in seen_phonetic:
-                                seen_phonetic.add(hira)
-                                self._phonetic_names.append((hira, src))
-
-                        for kw in {src, *aliases}:
-                            norm = kw.lower().strip()
-                            if len(norm) >= 1:
-                                self._keyword_index.append((norm, idx))
-            finally:
-                wb.close()
-
-        self._keyword_index.sort(key=lambda x: len(x[0]), reverse=True)
-        self._jp_corrections.sort(key=lambda x: len(x[0]), reverse=True)
-        self._phonetic_names.sort(key=lambda x: len(x[0]), reverse=True)
-        return len(self.entries)
-
-    def _phonetic_correct_names(self, jp_text: str) -> str:
-        """透過平假名讀音比對修正同音異字成員名，並完整保留後方的 ちゃん/くん/さん/様 敬稱。"""
-        kks = _get_kakasi()
-        if kks is None or not self._phonetic_names or not jp_text:
-            return jp_text
-
-        tokens = kks.convert(jp_text)
-        if not tokens:
-            return jp_text
-
-        origs = [t.get("orig", "") for t in tokens]
-        hiras = [t.get("hira", t.get("orig", "")) for t in tokens]
-        n = len(tokens)
-        out: list[str] = []
-        i = 0
-
-        while i < n:
-            matched = False
-            # 最多合併連續 4 個 token 檢查是否與某成員全名讀音完全一致
-            acc_hira = ""
-            acc_orig = ""
-            max_end = min(n, i + 4)
-            for j in range(i, max_end):
-                acc_hira += hiras[j]
-                acc_orig += origs[j]
-                # 若結尾帶敬稱（例如「つなちゃん」被切在同一個 token），先拆開比對再把敬稱接回去
-                suffix = ""
-                core_hira = acc_hira
-                for hon in _HONORIFICS:
-                    hon_hira = _to_hiragana(hon)
-                    if core_hira.endswith(hon_hira) and len(core_hira) > len(hon_hira) + 3:
-                        core_hira = core_hira[: -len(hon_hira)]
-                        suffix = hon if acc_orig.endswith(hon) else hon_hira
-                        break
-
-                for name_hira, canonical in self._phonetic_names:
-                    if core_hira == name_hira:
-                        out.append(canonical + suffix)
-                        i = j + 1
-                        matched = True
-                        break
-                if matched:
-                    break
-
-            if not matched:
-                out.append(origs[i])
-                i += 1
-
-        return "".join(out)
-
-    def correct_jp_text(self, jp_text: str) -> str:
-        """先套用 Excel 明確校正表，再套用平假名讀音模糊校正（自動保留敬稱）。"""
-        if not jp_text:
-            return jp_text
-        out = jp_text
-        for wrong, correct in self._jp_corrections:
-            if wrong in out:
-                out = out.replace(wrong, correct)
-        out = self._phonetic_correct_names(out)
-        return out
-
-    def get_hotwords(self, title_hint: str = "", max_words: int = 8) -> str:
-        """根據目前直播標題，從詞彙表挑出最相關的日文專有名詞給 Whisper 當作 hotwords。"""
-        if not self.entries:
-            return ""
-        words: list[str] = []
-        seen: set[str] = set()
-        if title_hint:
-            for e in self.match(title_hint, max_entries=6):
-                for w in (e.source, *e.aliases[:2]):
-                    if w not in seen and len(w) >= 2:
-                        seen.add(w)
-                        words.append(w)
-                        if len(words) >= max_words:
-                            return " ".join(words)
-        for fallback in ("スパチャ", "雑談", "歌枠", "コラボ", "ぶいすぽ", "ホロライブ"):
-            if fallback not in seen and len(words) < max_words:
-                seen.add(fallback)
-                words.append(fallback)
-        return " ".join(words)
-
-    def match(
-        self,
-        text: str,
-        context_texts: list[str] | None = None,
-        streamer_hint: str = "",
-        max_entries: int = 15,
-    ) -> list[GlossaryEntry]:
-        if not self.entries:
-            return []
-
-        combined = text.lower()
-        if context_texts:
-            combined += " " + " ".join(t.lower() for t in context_texts[-3:])
-        if streamer_hint:
-            combined += " " + streamer_hint.lower()
-
-        matched_indices: list[int] = []
-        seen: set[int] = set()
-
-        for kw, idx in self._keyword_index:
-            if len(kw) == 1 and kw.isascii():
-                continue
-            if kw in combined and idx not in seen:
-                seen.add(idx)
-                matched_indices.append(idx)
-                if len(matched_indices) >= max_entries:
-                    break
-
-        return [self.entries[i] for i in matched_indices]
-
-    @staticmethod
-    def format_for_prompt(entries: list[GlossaryEntry]) -> str:
-        if not entries:
-            return ""
-        lines = []
-        for e in entries:
-            alias_part = f"（別稱：{', '.join(e.aliases[:3])}）" if e.aliases else ""
-            lines.append(f"- {e.source}{alias_part} → {e.target}")
-        return "\n".join(lines)
+ def __init__(s,glossary_dir_or_file):
+  s.path=Path(glossary_dir_or_file);s.entries,s.loaded_files,s._b,s._m,s._k=[],[],{},{},{};s._r=s._s=None;s.load()
+ def load(s):
+  en,lf,bk,em,sm=s.entries,s.loaded_files,s._b,s._m,s._k
+  for x in en,lf,bk,em,sm:x.clear()
+  ks,p=set(),s.path;fs=[p] if p.is_file() else (sorted(p.glob("*.xlsx")) if p.is_dir() else [])
+  for xp in fs:
+   if xp.name[:2]=="~$" or xp.suffix.lower()!=".xlsx":continue
+   try:sh=read_xlsx(xp)
+   except Exception:continue
+   lf.append(xp.name)
+   for sn,rows in sh:
+    ic,im="校正" in sn or "修正" in sn,any(k in sn.lower() for k in ("hololive","vspo","nijisanji","にじさんじ","彩虹"))
+    for r in rows[1:]:
+     src,alr,tgt,nt=[v.strip() for v in (r+["","","",""])[:4]]
+     if not src or not tgt or src[:4] in ("（範例）","(範例)"):continue
+     al=tuple(filter(None,map(str.strip,re.split(r"[,，、/]",alr))))
+     if ic:
+      for w in (src,*al):
+       if w!=tgt:
+        em.setdefault(w,tgt)
+        if len(sk:=_to_skeleton(w))>3:sm.setdefault(sk,tgt)
+      continue
+     i=len(en);en.append(GlossaryEntry(src,al,tgt,nt,f"{xp.stem}/{sn}"))
+     if im and src==tgt and not src.isascii() and src!="ストグラ":
+      for cd in (_to_skeleton(_rd(src)),_to_skeleton(src)):
+       if len(cd)>3:sm.setdefault(cd,src)
+     for kw in {src,*al}:
+      nm=kw.lower().strip()
+      for k in (nm,_to_skeleton(nm)):
+       if (len(k)>1 or k and not k.isascii()) and (k,i) not in ks:ks.add((k,i));bk.setdefault(k[0],[]).append((k,i))
+  s._s,s._r=_tre(sm),_tre(em);return len(en)
+ def correct_jp_text(s,jp_text):
+  if not jp_text:return jp_text
+  o=jp_text
+  if s._s:
+   for mp in ((_smap,_kmap) if _KJ.search(o) else (_smap,)):
+    sk,st,en=mp(o);ps,pv=[],0
+    for m in s._s.finditer(sk):
+     ms,me=m.start(),m.end()
+     if (ms and st[ms]==st[ms-1]) or (me<len(en) and en[me-1]==en[me]):continue
+     s0,e0,rp=st[ms],en[me-1],s._k[m.group(0)]
+     if s0>=pv and not o[s0:e0].startswith(rp):ps.extend((o[pv:s0],rp));pv=e0
+    if pv:o="".join((*ps,o[pv:]))
+  return s._r.sub(lambda m:s._m[m.group(0)],o) if s._r else o
+ def get_hotwords(s,title_hint="",max_words=8):
+  if not s.entries or not title_hint or not title_hint.strip():return ""
+  ws=dict.fromkeys(w for e in s.match(title_hint,None,"",6) for w in (e.source,*e.aliases[:2]) if len(w)>1)
+  return " ".join([*ws][:max_words])
+ def match(s,text,context_texts=None,streamer_hint="",max_entries=15):
+  if not s.entries:return []
+  cb=" ".join((text,*(context_texts[-3:] if context_texts else ()),streamer_hint)).lower();ca,best=cb+"\n"+_to_skeleton(cb),{}
+  for c in set(ca):
+   for kw,i in s._b.get(c,()):
+    if kw in ca and len(kw)>best.get(i,0):best[i]=len(kw)
+  return [s.entries[i] for i,_ in sorted(best.items(),key=lambda x:x[1],reverse=True)[:max_entries]]
+ @staticmethod
+ def format_for_prompt(entries):return "\n".join(f"- {e.source} → {e.target}" for e in entries)

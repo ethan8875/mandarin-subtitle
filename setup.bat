@@ -1,74 +1,24 @@
 @echo off
 cd /d "%~dp0"
-echo ============================================
-echo   LiveJP Caption - One-Click Setup
-echo ============================================
-echo.
-
-set "PY_CMD="
-where py >nul 2>nul
-if %errorlevel%==0 (
-    py -3.11 --version >nul 2>nul && set "PY_CMD=py -3.11"
-    if not defined PY_CMD (
-        py -3.12 --version >nul 2>nul && set "PY_CMD=py -3.12"
-    )
+set "P="
+for %%v in (3.11 3.12) do if not defined P py -%%v --version >nul 2>nul && set "P=py -%%v"
+if not defined P where python >nul 2>nul && set "P=python"
+if not defined P goto E
+set "PY=.venv\Scripts\python.exe"
+if not exist "%PY%" (%P% -m venv .venv || goto E)
+set PI="%PY%" -m pip install --no-cache-dir
+%PI% -r requirements.txt || goto E
+%PI% --no-deps nvidia-cublas-cu12
+"%PY%" -c "import shutil as S,pathlib as P;d=P.Path('.venv/Lib/site-packages/PySide6');m='Core Gui Widgets Svg SvgWidgets'.split();k={*'__init__.py _config.py _git_pyside_version.py py.typed pyside6.abi3.dll support plugins'.split(),*(f'Qt{x}.pyd'for x in m),*(f'Qt6{x}.dll'for x in m)};[S.rmtree(x,1)if x.is_dir()else x.unlink(1)for x in d.iterdir()if x.name not in k and x.name.lower()[:5]not in{'msvcp','vcrun','concr','d3dco'}];[S.rmtree(x,1)for x in(d/'plugins').iterdir()if x.name not in'platforms styles imageformats iconengines'.split()]"
+"%PY%" -c "import app.asr as a,app.vad as v;a.ensure_sensevoice_model();v.AdaptiveVADSegmenter()" || goto E
+if not exist glossary\vtuber_glossary.xlsx "%PY%" scripts\build_glossary.py
+set "C=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if exist "%C%" (
+  if not exist bin mkdir bin
+  if not exist bin\chrome_audio.exe "%C%" /nologo /t:exe /out:bin\chrome_audio.exe scripts\chrome_audio.cs
+  if not exist LiveJP_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\app_icon.ico /out:LiveJP_Caption.exe scripts\launcher.cs
 )
-if not defined PY_CMD (
-    where python >nul 2>nul && set "PY_CMD=python"
-)
-if not defined PY_CMD (
-    echo [ERROR] Python 3.11 or 3.12 not found.
-    echo Please install Python 3.11 from https://www.python.org/downloads/
-    pause
-    exit /b 1
-)
-
-echo [1/5] Creating virtual environment (.venv)...
-if not exist ".venv\Scripts\python.exe" (
-    %PY_CMD% -m venv .venv
-    if errorlevel 1 (
-        echo [ERROR] Failed to create .venv.
-        pause
-        exit /b 1
-    )
-)
-
-echo [2/5] Installing Python dependencies (lightweight ONNX stack)...
-".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
-if errorlevel 1 (
-    echo [ERROR] Failed to install dependencies.
-    pause
-    exit /b 1
-)
-
-echo [3/5] Pre-downloading SenseVoice-Small (multi-language) and Silero VAD models...
-".venv\Scripts\python.exe" -c "from app.asr import ensure_sensevoice_model; from app.vad import AdaptiveVADSegmenter; ensure_sensevoice_model(); AdaptiveVADSegmenter(); print('Models ready!')"
-if errorlevel 1 (
-    echo [ERROR] Failed to download ASR/VAD models.
-    pause
-    exit /b 1
-)
-
-echo [4/5] Generating default Excel glossary...
-if not exist "glossary\vtuber_glossary.xlsx" (
-    ".venv\Scripts\python.exe" scripts\build_glossary.py
-)
-
-echo [5/5] Checking Windows native helpers...
-set "CSC=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-if exist "%CSC%" (
-    if not exist "bin" mkdir bin
-    if not exist "bin\chrome_audio.exe" (
-        "%CSC%" /nologo /target:exe /out:bin\chrome_audio.exe scripts\chrome_audio.cs
-    )
-    if not exist "LiveJP_Caption.exe" (
-        "%CSC%" /nologo /target:winexe /r:System.Windows.Forms.dll /win32icon:scripts\app_icon.ico /out:LiveJP_Caption.exe scripts\launcher.cs
-    )
-)
-
-echo.
-echo ============================================
-echo   Setup Complete! Double-click LiveJP_Caption.exe to run.
-echo ============================================
-pause
+echo Setup Complete! Run LiveJP_Caption.exe
+pause & exit /b 0
+:E
+echo [ERR] Setup failed. & pause & exit /b 1

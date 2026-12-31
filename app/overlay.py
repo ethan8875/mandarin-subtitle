@@ -1,538 +1,185 @@
-"""PySide6 懸浮字幕視窗：純黑邊白字、左上角九點拖曳手把（十字游標）、無干擾介面。"""
-from __future__ import annotations
-
-import ctypes
-import time
-
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import (
-    QColor,
-    QCursor,
-    QFont,
-    QFontMetricsF,
-    QPainter,
-    QPainterPath,
-    QPen,
-    QTextLayout,
-    QTextOption,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QSizeGrip,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
-
-from app.config import AppConfig, OverlayProfile
-from app.pipeline import CaptionItem
-from app.window_tracker import TrackedWindowInfo, detect_chrome_layout_mode
-
-user32 = ctypes.windll.user32
-GWL_EXSTYLE = -20
-WS_EX_LAYERED = 0x00080000
-WS_EX_TRANSPARENT = 0x00000020
-
+import ctypes,time
+from PySide6.QtCore import QPoint as Pt,QSize,Qt as Q,Signal
+from PySide6.QtGui import QColor as C,QCursor,QFont,QFontMetricsF,QPainter as P,QPainterPath as PP,QPen,QTextLayout,QTextOption
+from PySide6.QtWidgets import QApplication as App,QSizeGrip,QSizePolicy as SP,QVBoxLayout,QWidget
+from app.window_tracker import detect_chrome_layout_mode
+_u,_AA,_TAA=ctypes.windll.user32,P.RenderHint.Antialiasing,P.RenderHint.TextAntialiasing
+_LB,_NB=Q.MouseButton.LeftButton,Q.MouseButton.NoButton
+_cl=lambda v,a,b:max(a,min(b,v))
 
 class NineDotHandle(QWidget):
-    """左上角 3×3 九點拖曳手把（游標呈十字箭頭，拖曳此處即可移動字幕）。"""
-
-    drag_started = Signal(QPoint)
-    drag_moved = Signal(QPoint)
-    drag_ended = Signal()
-
-    def __init__(self, parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setFixedSize(26, 26)
-        self.setCursor(Qt.CursorShape.SizeAllCursor)
-        self.setToolTip("按住拖曳移動字幕位置")
-        self._dragging = False
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-        bg = QPainterPath()
-        bg.addRoundedRect(1, 1, self.width() - 2, self.height() - 2, 6, 6)
-        p.fillPath(bg, QColor(15, 23, 42, 215))
-        p.setPen(QPen(QColor(147, 197, 253, 210), 1.0))
-        p.drawPath(bg)
-
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(248, 250, 252, 240))
-        for row in range(3):
-            for col in range(3):
-                cx = 7 + col * 6
-                cy = 7 + row * 6
-                p.drawEllipse(QPoint(cx, cy), 1.6, 1.6)
-
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._dragging = True
-            self.drag_started.emit(event.globalPosition().toPoint())
-            event.accept()
-
-    def mouseMoveEvent(self, event) -> None:  # noqa: N802
-        if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
-            self.drag_moved.emit(event.globalPosition().toPoint())
-            event.accept()
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if self._dragging:
-            self._dragging = False
-            self.drag_ended.emit()
-            event.accept()
-
+  drag_started,drag_moved,drag_ended=Signal(Pt),Signal(Pt),Signal()
+  def __init__(self,p):
+    super().__init__(p); self.setFixedSize(26,26); self.setCursor(Q.CursorShape.SizeAllCursor)
+    self.setToolTip("按住拖曳移動字幕位置"); self._d=False
+  def paintEvent(self,_):
+    s=self; p=P(s); p.setRenderHint(_AA)
+    bg=PP(); bg.addRoundedRect(1,1,s.width()-2,s.height()-2,6,6)
+    p.fillPath(bg,C(15,23,42,215)); p.setPen(QPen(C(147,197,253,210),1)); p.drawPath(bg)
+    p.setPen(Q.PenStyle.NoPen); p.setBrush(C(248,250,252,240))
+    for r in range(3):
+      for c in range(3): p.drawEllipse(Pt(7+c*6,7+r*6),1.6,1.6)
+  def mousePressEvent(self,e):
+    if e.button()==_LB: self._d=True; self.drag_started.emit(e.globalPosition().toPoint()); e.accept()
+  def mouseMoveEvent(self,e):
+    if self._d and e.buttons()&_LB: self.drag_moved.emit(e.globalPosition().toPoint()); e.accept()
+  def mouseReleaseEvent(self,e):
+    if self._d: self._d=False; self.drag_ended.emit(); e.accept()
 
 class OutlinedSubtitleWidget(QWidget):
-    """自繪黑邊白字字幕元件（使用 QTextLayout + QPainterPath 描邊，支援 CJK 自動換行）。"""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._lines: list[tuple[str, int, bool, str, float]] = []
-        self._font_family = "Microsoft JhengHei UI"
-        self._cached_height = 48
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-
-    def set_content(
-        self,
-        lines: list[tuple[str, int, bool, str, float]],
-        font_family: str,
-    ) -> None:
-        self._lines = lines
-        self._font_family = font_family
-        self._recompute_height()
-        self.updateGeometry()
-        self.update()
-
-    def _layout_entries(self, max_width: float):
-        usable_w = max(120.0, max_width - 12.0)
-        y = 4.0
-        result = []
-        for text, px, bold, color_hex, alpha in self._lines:
-            font = QFont(self._font_family)
-            font.setPixelSize(px)
-            font.setBold(bold)
-            opt = QTextOption(Qt.AlignmentFlag.AlignHCenter)
-            opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
-
-            layout = QTextLayout(text, font)
-            layout.setTextOption(opt)
-            layout.beginLayout()
-            block_h = 0.0
-            while True:
-                line = layout.createLine()
-                if not line.isValid():
-                    break
-                line.setLineWidth(usable_w)
-                line.setPosition(QPoint(6, int(block_h)))
-                block_h += line.height()
-            layout.endLayout()
-
-            result.append((layout, font, color_hex, alpha, y, block_h))
-            y += block_h + 4.0
-        return result, max(36, int(y + 4))
-
-    def _recompute_height(self) -> None:
-        w = self.width() if self.width() > 100 else 900
-        _, total_h = self._layout_entries(float(w))
-        self._cached_height = total_h
-        self.setFixedHeight(total_h)
-
-    def sizeHint(self) -> QSize:  # noqa: N802
-        return QSize(max(240, self.width()), self._cached_height)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._recompute_height()
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        if not self._lines:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-
-        entries, _ = self._layout_entries(float(self.width()))
-        for layout, font, color_hex, alpha, y_base, _ in entries:
-            if alpha <= 0.0:
-                continue
-            fm = QFontMetricsF(font)
-            ascent = fm.ascent()
-            stroke_w = max(3.5, font.pixelSize() * 0.22)
-
-            outline_color = QColor(0, 0, 0, int(245 * alpha))
-            fill_color = QColor(color_hex)
-            fill_color.setAlpha(int(255 * alpha))
-
-            outline_pen = QPen(
-                outline_color,
-                stroke_w,
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-                Qt.PenJoinStyle.RoundJoin,
-            )
-
-            text = layout.text()
-            for i in range(layout.lineCount()):
-                line = layout.lineAt(i)
-                start = line.textStart()
-                length = line.textLength()
-                sub = text[start : start + length]
-                if not sub or not sub.strip():
-                    continue
-
-                natural_w = line.naturalTextWidth()
-                x = (self.width() - natural_w) / 2.0
-                baseline_y = y_base + line.y() + ascent
-
-                path = QPainterPath()
-                path.addText(x, baseline_y, font, sub)
-
-                painter.strokePath(path, outline_pen)
-                painter.fillPath(path, fill_color)
-
+  def __init__(self,p=None):
+    super().__init__(p); self._ls,self._ff,self._ch=[],"Microsoft JhengHei UI",48
+    self.setSizePolicy(SP.Policy.Expanding,SP.Policy.Fixed)
+  def set_content(self,ls,ff): self._ls,self._ff=ls,ff; self._rc(); self.updateGeometry(); self.update()
+  def _lay(self,mw):
+    uw,y,res=max(120.,mw-12.),4.,[]
+    opt=QTextOption(Q.AlignmentFlag.AlignHCenter); opt.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    for t,px,b,col,a in self._ls:
+      f=QFont(self._ff); f.setPixelSize(px); f.setBold(b)
+      lo=QTextLayout(t,f); lo.setTextOption(opt); lo.beginLayout(); bh=0.
+      while (ln:=lo.createLine()).isValid(): ln.setLineWidth(uw); ln.setPosition(Pt(6,int(bh))); bh+=ln.height()
+      lo.endLayout(); res.append((lo,f,col,a,y)); y+=bh+4.
+    return res,max(36,int(y+4))
+  def _rc(self):
+    w=self.width(); _,self._ch=self._lay(float(w if w>100 else 900)); self.setFixedHeight(self._ch)
+  def sizeHint(self): return QSize(max(240,self.width()),self._ch)
+  def resizeEvent(self,e): super().resizeEvent(e); self._rc()
+  def paintEvent(self,_):
+    if not self._ls: return
+    p,w=P(self),self.width(); p.setRenderHint(_AA); p.setRenderHint(_TAA)
+    for lo,f,col,a,yb in self._lay(float(w))[0]:
+      if a<=0: continue
+      asc,fc=QFontMetricsF(f).ascent(),C(col); fc.setAlpha(int(255*a))
+      pen=QPen(C(0,0,0,int(245*a)),max(3.5,f.pixelSize()*.22),Q.PenStyle.SolidLine,Q.PenCapStyle.RoundCap,Q.PenJoinStyle.RoundJoin)
+      t=lo.text()
+      for i in range(lo.lineCount()):
+        ln=lo.lineAt(i); sub=t[ln.textStart():ln.textStart()+ln.textLength()]
+        if not sub.strip(): continue
+        pa=PP(); pa.addText((w-ln.naturalTextWidth())/2.,yb+ln.y()+asc,f,sub)
+        p.strokePath(pa,pen); p.fillPath(pa,fc)
 
 class OverlayWindow(QWidget):
-    lock_toggled = Signal(bool)
-    profile_changed = Signal()
+  lock_toggled,profile_changed=Signal(bool),Signal()
+  def __init__(self,config):
+    super().__init__()
+    s=self; s.config,s._items=config,[]
+    s._fs=s._rsz=s._hovered=False; s._drag_offset=s._win=s._pend=None; s._lay,s._hits,s._tc="standard",0,0.
+    WT=Q.WindowType; s.setWindowFlags(WT.FramelessWindowHint|WT.WindowStaysOnTopHint|WT.Tool)
+    s.setAttribute(Q.WidgetAttribute.WA_TranslucentBackground); s.setMinimumSize(280,60)
+    r=QVBoxLayout(s); r.setContentsMargins(16,10,16,10); r.setSpacing(0)
+    s._sw=OutlinedSubtitleWidget(s); r.addWidget(s._sw)
+    s._h=h=NineDotHandle(s); h.move(4,4); h.hide()
+    h.drag_started.connect(s._ds); h.drag_moved.connect(s._dm); h.drag_ended.connect(s._de)
+    s._g=g=QSizeGrip(s); g.setFixedSize(16,16); g.hide()
+    s.apply_profile(s.active_profile()); s.set_click_through(config.click_through,False)
 
-    def __init__(self, config: AppConfig) -> None:
-        super().__init__()
-        self.config = config
-        self._is_fullscreen_mode = False
-        self._items: list[CaptionItem] = []
-        self._drag_offset: QPoint | None = None
-        self._last_tracked_win: TrackedWindowInfo | None = None
-        self._internal_resize = False
-        self._hovered = False
-        self._detected_layout: str = "standard"
-        self._pending_layout: str | None = None
-        self._pending_layout_hits: int = 0
-        self._last_layout_check: float = 0.0
+  def _gd(self,fn):
+    self._rsz=True
+    try: fn()
+    finally: self._rsz=False
+  def _tl(self,v): self._h.setVisible(v); self._g.setVisible(v)
+  def _pc(self):
+    s=self; s._h.move(4,4); s._h.raise_(); s._g.move(max(0,s.width()-18),max(0,s.height()-18)); s._g.raise_()
+  def _wr(self,w):
+    d=self.devicePixelRatioF() or 1.
+    wl,wr,wt,wb=(int(v/d) for v in (w.left,w.right,w.top,w.bottom))
+    return wl,wt,max(320,wr-wl),max(200,wb-wt),wb,d
+  def active_profile(self): return self.config.fullscreen_profile if self._fs else self.config.windowed_profile
+  def apply_profile(self,p): self._gd(lambda:(self.resize(max(280,p.width),self.height()),self.move(p.x,p.y),self._rnd()))
+  def apply_config(self,cfg): self.config=cfg; self.set_click_through(cfg.click_through,False); self._rnd(); self.update()
+  def adjust_font_size(self,zd,jd):
+    p=self.active_profile(); p.zh_font_size,p.jp_font_size=_cl(p.zh_font_size+zd,12,60),_cl(p.jp_font_size+jd,10,44)
+    self._rnd(); self.profile_changed.emit()
+  def set_click_through(self,en,emit_signal=True):
+    s=self; s.config.click_through=en
+    if en: s._hovered=False; s._tl(False)
+    h=int(s.winId()); ex=_u.GetWindowLongW(h,-20)
+    _u.SetWindowLongW(h,-20,(ex|0x80020) if en else (ex&~0x20)); s.update()
+    if emit_signal: s.lock_toggled.emit(en)
+  def clear_captions(self):
+    if self._items: self._items.clear(); self._rnd()
+  def update_caption(self,it):
+    s=self
+    for i,x in enumerate(s._items):
+      if x.id==it.id: s._items[i]=it; break
+    else: s._items.append(it)
+    s._items=s._items[-_cl(s.config.max_lines,1,3):]; s._rnd()
 
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setMinimumWidth(280)
-        self.setMinimumHeight(60)
+  def _rnd(self):
+    s=self; c=s.config; p,m,mk=s.active_profile(),c.display_mode,_cl(c.max_lines,1,3); ls=[]
+    if not s._items:
+      ls.append(("LiveJP Caption 已就緒",p.jp_font_size,True,"#FFF",.95))
+      if m=="both": ls.append((" ",p.zh_font_size,True,"#FFF",0.))
+    else:
+      def push(jp,zh,a):
+        if m!="zh_only": ls.append((jp or " ",p.jp_font_size,True,"#F3F4F6",a if jp else 0.))
+        if m!="jp_only": ls.append((zh or " ",p.zh_font_size,True,"#FFF",a if zh else 0.))
+      for _ in range(max(0,mk-len(s._items))): push("","",0.)
+      for i,it in enumerate(s._items): push(it.jp,it.zh,1. if i==len(s._items)-1 else .78)
+    s._gd(lambda:(s.setFixedWidth(max(280,p.width)),s._sw.set_content(ls,c.font_family),
+                  s.adjustSize(),s.setMinimumWidth(280),s.setMaximumWidth(16777215),s._pc()))
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 10, 16, 10)
-        root.setSpacing(0)
+  def apply_tracked_window(self,win):
+    s=self; s._win=win; c=s.config
+    if not win or not c.auto_track_chrome or s._drag_offset is not None or App.mouseButtons()!=_NB: return
+    mc=win.is_fullscreen!=s._fs; s._fs=win.is_fullscreen
+    p=s.active_profile(); wl,wt,ww,wh,wb,dpr=s._wr(win); lk=c.lock_video_bottom_center
+    if lk and not win.is_fullscreen and ww>=1020 and (now:=time.monotonic())-s._tc>=1.:
+      s._tc=now
+      if (det:=detect_chrome_layout_mode(win,dpr)) is not None:
+        if det==s._lay: s._pend,s._hits=None,0
+        elif det==s._pend:
+          s._hits+=1
+          if s._hits>=2: s._lay,s._pend,s._hits=det,None,0
+        else: s._pend,s._hits=det,1
+    std=lk and not win.is_fullscreen and s._lay=="standard" and ww>=1020
+    vw=max(480,ww-454) if std else ww; tw=min(max(280,p.width),max(280,vw-(32 if std else 24)))
+    if abs(s.width()-tw)>4 or mc: s._gd(lambda:(s.resize(tw,s.height()),s._rnd()))
+    h=s.height()
+    if lk:
+      if win.is_fullscreen: cx,ty=wl+ww//2,wb-h-28
+      elif std: cx,ty=wl+24+vw//2,min(wb-36,wt+132+int(vw*9/16))-h-12
+      else: cx,ty=wl+ww//2,(wt+int(wh*.865) if wh>500 else wb-24)-h-12
+    else: cx,ty=wl+int(ww*p.offset_x_ratio),wb-h-p.bottom_margin
+    tx,ty=cx-s.width()//2,max(wt+6,ty)
+    if abs(s.x()-tx)>3 or abs(s.y()-ty)>3: s.move(tx,ty)
 
-        self.subtitle_widget = OutlinedSubtitleWidget(self)
-        root.addWidget(self.subtitle_widget)
+  def _sg(self):
+    s=self; p=s.active_profile(); w=s.width(); p.x,p.y,p.width=s.x(),s.y(),max(280,w)
+    if s.config.auto_track_chrome and s._win:
+      wl,_,ww,wh,wb,_=s._wr(s._win)
+      p.offset_x_ratio=_cl(round((s.x()+w/2-wl)/ww,4),.05,.95)
+      p.bottom_margin=_cl(int(wb-s.y()-s.height()),-80,wh-40)
+    s.profile_changed.emit()
 
-        # 左上角九點拖曳手把（疊加在最上層，不佔 layout 高度，滑鼠移入時不會造成視窗高度跳動）
-        self.drag_handle = NineDotHandle(self)
-        self.drag_handle.move(4, 4)
-        self.drag_handle.setVisible(False)
-        self.drag_handle.drag_started.connect(self._on_handle_drag_start)
-        self.drag_handle.drag_moved.connect(self._on_handle_drag_move)
-        self.drag_handle.drag_ended.connect(self._on_handle_drag_end)
-
-        # 右下角縮放手把（疊加在右下角，同樣不佔 layout 高度）
-        self.size_grip = QSizeGrip(self)
-        self.size_grip.setFixedSize(16, 16)
-        self.size_grip.setVisible(False)
-
-        self.apply_profile(self.active_profile())
-        self.set_click_through(config.click_through, emit_signal=False)
-
-    def _position_corner_controls(self) -> None:
-        self.drag_handle.move(4, 4)
-        self.drag_handle.raise_()
-        self.size_grip.move(max(0, self.width() - 18), max(0, self.height() - 18))
-        self.size_grip.raise_()
-
-    def active_profile(self) -> OverlayProfile:
-        return self.config.fullscreen_profile if self._is_fullscreen_mode else self.config.windowed_profile
-
-    def apply_profile(self, profile: OverlayProfile) -> None:
-        self._internal_resize = True
-        try:
-            self.resize(max(280, profile.width), self.height())
-            self.move(profile.x, profile.y)
-            self._render_captions()
-        finally:
-            self._internal_resize = False
-
-    def apply_config(self, cfg: AppConfig) -> None:
-        self.config = cfg
-        self.set_click_through(cfg.click_through, emit_signal=False)
-        self._render_captions()
-        self.update()
-
-    def adjust_font_size(self, zh_delta: int, jp_delta: int) -> None:
-        prof = self.active_profile()
-        prof.zh_font_size = max(12, min(60, prof.zh_font_size + zh_delta))
-        prof.jp_font_size = max(10, min(44, prof.jp_font_size + jp_delta))
-        self._render_captions()
-        self.profile_changed.emit()
-
-    def set_click_through(self, enabled: bool, emit_signal: bool = True) -> None:
-        self.config.click_through = enabled
-        if enabled:
-            self._hovered = False
-            self.drag_handle.setVisible(False)
-            self.size_grip.setVisible(False)
-
-        hwnd = int(self.winId())
-        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        if enabled:
-            ex_style |= WS_EX_LAYERED | WS_EX_TRANSPARENT
-        else:
-            ex_style &= ~WS_EX_TRANSPARENT
-        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style)
-        self.update()
-        if emit_signal:
-            self.lock_toggled.emit(enabled)
-
-    def clear_captions(self) -> None:
-        """清除目前畫面上的殘留字幕（切離影片頁或首頁時呼叫）。"""
-        if self._items:
-            self._items.clear()
-            self._render_captions()
-
-    def update_caption(self, item: CaptionItem) -> None:
-        replaced = False
-        for i, existing in enumerate(self._items):
-            if existing.id == item.id:
-                self._items[i] = item
-                replaced = True
-                break
-        if not replaced:
-            self._items.append(item)
-        max_keep = max(1, min(3, self.config.max_lines))
-        if len(self._items) > max_keep:
-            self._items = self._items[-max_keep:]
-        self._render_captions()
-
-    def _render_captions(self) -> None:
-        prof = self.active_profile()
-        mode = self.config.display_mode
-        target_w = max(280, prof.width)
-
-        lines: list[tuple[str, int, bool, str, float]] = []
-        max_keep = max(1, min(3, self.config.max_lines))
-        if not self._items:
-            lines.append(("LiveJP Caption 已就緒", prof.jp_font_size, True, "#FFFFFF", 0.95))
-            if mode == "both":
-                lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
-        else:
-            # 固定字幕槽位：缺額先以透明空白行佔位，且中文尚未翻出時保留空白高度，
-            # 讓日文與中文位置固定不動，中文出現時直接填進下方空位，絕不會把日文往上頂跳。
-            missing_slots = max(0, max_keep - len(self._items))
-            for _ in range(missing_slots):
-                if mode in ("both", "jp_only"):
-                    lines.append((" ", prof.jp_font_size, True, "#F3F4F6", 0.0))
-                if mode in ("both", "zh_only"):
-                    lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
-
-            for idx, it in enumerate(self._items):
-                is_latest = idx == len(self._items) - 1
-                alpha = 1.0 if is_latest else 0.78
-                if mode in ("both", "jp_only"):
-                    if it.jp:
-                        lines.append((it.jp, prof.jp_font_size, True, "#F3F4F6", alpha))
-                    else:
-                        lines.append((" ", prof.jp_font_size, True, "#F3F4F6", 0.0))
-                if mode in ("both", "zh_only"):
-                    if it.zh:
-                        lines.append((it.zh, prof.zh_font_size, True, "#FFFFFF", alpha))
-                    else:
-                        lines.append((" ", prof.zh_font_size, True, "#FFFFFF", 0.0))
-
-        self._internal_resize = True
-        try:
-            self.setFixedWidth(target_w)
-            self.subtitle_widget.set_content(lines, self.config.font_family)
-            self.adjustSize()
-            self.setMinimumWidth(280)
-            self.setMaximumWidth(16777215)
-            self._position_corner_controls()
-        finally:
-            self._internal_resize = False
-
-    def apply_tracked_window(self, win: TrackedWindowInfo | None) -> None:
-        self._last_tracked_win = win
-        if win is None or not self.config.auto_track_chrome:
-            return
-        if self._drag_offset is not None or QApplication.mouseButtons() != Qt.MouseButton.NoButton:
-            return
-
-        mode_changed = win.is_fullscreen != self._is_fullscreen_mode
-        self._is_fullscreen_mode = win.is_fullscreen
-        prof = self.active_profile()
-
-        dpr = self.devicePixelRatioF() or 1.0
-        w_left = int(win.left / dpr)
-        w_right = int(win.right / dpr)
-        w_top = int(win.top / dpr)
-        w_bottom = int(win.bottom / dpr)
-        w_width = max(320, w_right - w_left)
-        w_height = max(200, w_bottom - w_top)
-
-        # 每 1.0 秒以 3 條 1px 橫線自動偵測一般模式（左影片+右聊天室）或劇院模式，連續 2 次一致才切換防抖
-        if self.config.lock_video_bottom_center and not win.is_fullscreen and w_width >= 1020:
-            now = time.monotonic()
-            if now - self._last_layout_check >= 1.0:
-                self._last_layout_check = now
-                detected = detect_chrome_layout_mode(win, dpr=dpr)
-                if detected is not None:
-                    if detected == self._detected_layout:
-                        self._pending_layout = None
-                        self._pending_layout_hits = 0
-                    else:
-                        if detected == self._pending_layout:
-                            self._pending_layout_hits += 1
-                            if self._pending_layout_hits >= 2:
-                                self._detected_layout = detected
-                                self._pending_layout = None
-                                self._pending_layout_hits = 0
-                        else:
-                            self._pending_layout = detected
-                            self._pending_layout_hits = 1
-
-        is_standard_with_chat = (
-            self.config.lock_video_bottom_center
-            and (not win.is_fullscreen)
-            and self._detected_layout == "standard"
-            and w_width >= 1020
-        )
-        if is_standard_with_chat:
-            # 一般模式（左邊影片 + 右邊聊天室）：扣除右側聊天室 ~430px，讓字幕寬度與中心精準貼合左側影片區
-            left_pad = 24
-            right_chat = 430
-            video_w = max(480, w_width - left_pad - right_chat)
-            max_allowed_w = max(280, video_w - 32)
-        else:
-            video_w = w_width
-            max_allowed_w = max(280, w_width - 24)
-
-        target_w = min(max(280, prof.width), max_allowed_w)
-        if abs(self.width() - target_w) > 4 or mode_changed:
-            self._internal_resize = True
-            try:
-                self.resize(target_w, self.height())
-                self._render_captions()
-            finally:
-                self._internal_resize = False
-
-        if self.config.lock_video_bottom_center:
-            if win.is_fullscreen:
-                center_x = w_left + w_width // 2
-                target_x = center_x - self.width() // 2
-                target_y = w_bottom - self.height() - 28
-            elif is_standard_with_chat:
-                center_x = w_left + 24 + video_w // 2
-                target_x = center_x - self.width() // 2
-                video_bottom = min(w_bottom - 36, w_top + 132 + int(video_w * 9.0 / 16.0))
-                target_y = video_bottom - self.height() - 12
-            else:
-                center_x = w_left + w_width // 2
-                target_x = center_x - self.width() // 2
-                video_bottom = w_top + int(w_height * 0.865) if w_height > 500 else w_bottom - 24
-                target_y = video_bottom - self.height() - 12
-        else:
-            center_x = w_left + int(w_width * prof.offset_x_ratio)
-            target_x = center_x - self.width() // 2
-            target_y = w_bottom - self.height() - prof.bottom_margin
-
-        target_y = max(w_top + 6, target_y)
-
-        if abs(self.x() - target_x) > 3 or abs(self.y() - target_y) > 3:
-            self.move(target_x, target_y)
-
-    def _save_current_geometry_to_profile(self) -> None:
-        prof = self.active_profile()
-        prof.x = self.x()
-        prof.y = self.y()
-        prof.width = max(280, self.width())
-
-        if self.config.auto_track_chrome and self._last_tracked_win is not None:
-            dpr = self.devicePixelRatioF() or 1.0
-            w_left = int(self._last_tracked_win.left / dpr)
-            w_right = int(self._last_tracked_win.right / dpr)
-            w_top = int(self._last_tracked_win.top / dpr)
-            w_bottom = int(self._last_tracked_win.bottom / dpr)
-            w_width = max(320, w_right - w_left)
-            w_height = max(200, w_bottom - w_top)
-
-            ratio = ((self.x() + self.width() / 2.0) - w_left) / w_width
-            prof.offset_x_ratio = max(0.05, min(0.95, round(ratio, 4)))
-            margin = w_bottom - (self.y() + self.height())
-            prof.bottom_margin = max(-80, min(w_height - 40, int(margin)))
-
-        self.profile_changed.emit()
-
-    def _on_handle_drag_start(self, global_pos: QPoint) -> None:
-        if not self.config.click_through:
-            self._drag_offset = global_pos - self.frameGeometry().topLeft()
-
-    def _on_handle_drag_move(self, global_pos: QPoint) -> None:
-        if self._drag_offset is not None:
-            self.move(global_pos - self._drag_offset)
-
-    def _on_handle_drag_end(self) -> None:
-        if self._drag_offset is not None:
-            self._drag_offset = None
-            # 手動拖曳後自動記錄新位置；若原本勾著鎖定中央下方，維持自由位置不再被彈回
-            if self.config.lock_video_bottom_center:
-                self.config.lock_video_bottom_center = False
-            self._save_current_geometry_to_profile()
-
-    def paintEvent(self, _event) -> None:  # noqa: N802
-        if self.config.click_through:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 10, 10)
-        # alpha=1 肉眼完全透明，但能讓 Windows 整個框框範圍都感應得到滑鼠，移向九點手把時絕不消失
-        painter.fillPath(path, QColor(0, 0, 0, 1))
-        if self._hovered:
-            painter.setPen(QPen(QColor(147, 197, 253, 185), 1.5, Qt.PenStyle.DashLine))
-            painter.drawPath(path)
-
-    def enterEvent(self, event) -> None:  # noqa: N802
-        if not self.config.click_through:
-            self._hovered = True
-            self.drag_handle.setVisible(True)
-            self.size_grip.setVisible(True)
-            self._position_corner_controls()
-            self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event) -> None:  # noqa: N802
-        if self._drag_offset is None and not self.rect().contains(self.mapFromGlobal(QCursor.pos())):
-            self._hovered = False
-            self.drag_handle.setVisible(False)
-            self.size_grip.setVisible(False)
-            self.update()
-        super().leaveEvent(event)
-
-    def wheelEvent(self, event) -> None:  # noqa: N802
-        if not self.config.click_through and (event.modifiers() & Qt.KeyboardModifier.ControlModifier):
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.adjust_font_size(2, 1)
-            elif delta < 0:
-                self.adjust_font_size(-2, -1)
-            event.accept()
-            return
-        super().wheelEvent(event)
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._position_corner_controls()
-        if not self._internal_resize and not self.config.click_through:
-            prof = self.active_profile()
-            prof.width = max(280, self.width())
-            if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
-                self._save_current_geometry_to_profile()
+  def _ds(self,pos):
+    if not self.config.click_through: self._drag_offset=pos-self.frameGeometry().topLeft()
+  def _dm(self,pos):
+    if self._drag_offset is not None: self.move(pos-self._drag_offset)
+  def _de(self):
+    s=self
+    if s._drag_offset is not None: s._drag_offset=None; s.config.lock_video_bottom_center=False; s._sg()
+  def paintEvent(self,_):
+    s=self
+    if s.config.click_through: return
+    p=P(s); p.setRenderHint(_AA); pa=PP(); pa.addRoundedRect(s.rect().adjusted(1,1,-1,-1),10,10); p.fillPath(pa,C(0,0,0,1))
+    if s._hovered: p.setPen(QPen(C(147,197,253,185),1.5,Q.PenStyle.DashLine)); p.drawPath(pa)
+  def enterEvent(self,e):
+    s=self
+    if not s.config.click_through: s._hovered=True; s._tl(True); s._pc(); s.update()
+    super().enterEvent(e)
+  def leaveEvent(self,e):
+    s=self
+    if s._drag_offset is None and not s.rect().contains(s.mapFromGlobal(QCursor.pos())): s._hovered=False; s._tl(False); s.update()
+    super().leaveEvent(e)
+  def wheelEvent(self,e):
+    s=self
+    if not s.config.click_through and e.modifiers()&Q.KeyboardModifier.ControlModifier:
+      if d:=e.angleDelta().y(): s.adjust_font_size(2 if d>0 else -2,1 if d>0 else -1)
+      e.accept(); return
+    super().wheelEvent(e)
+  def resizeEvent(self,e):
+    s=self; super().resizeEvent(e); s._pc()
+    if not s._rsz and not s.config.click_through:
+      s.active_profile().width=max(280,s.width())
+      if App.mouseButtons()!=_NB: s._sg()

@@ -1,321 +1,154 @@
-"""極速低延遲 VAD 斷句模組（Stateful Silero ONNX + 連續環形預錄 + 前端動態 AGC + 靜音重置防漂移）。"""
-from __future__ import annotations
-
 from collections import deque
 from dataclasses import dataclass
-from pathlib import Path
-import urllib.request
-import numpy as np
-
+import urllib.request as ureq,numpy as np
 from app.config import BASE_DIR
 
-SILERO_MODEL_PATH = BASE_DIR / "models" / "silero_vad.onnx"
-SILERO_DOWNLOAD_URL = "https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
-
-SAMPLE_RATE = 16000
-FRAME_SAMPLES = 512  # 32ms @ 16kHz (Silero VAD 原生窗長)
-CONTEXT_SAMPLES = 64
-PRE_ROLL_FRAMES = 18  # ~576ms 連續句首預錄，防止日文輕聲子音與句首 1~2 字被切掉
-JP_PREVIEW_INTERVAL_SEC = 0.45  # 說話過程中每 0.45s 送出日文即時預覽（逐詞浮現，不重複呼叫翻譯）
-
-_COMPLETE_ENDINGS = ("。", "！", "？", "!", "?", "ね", "よ", "な", "た", "だ", "です", "ます", "かな", "よね", "ぞ", "わ", "草", "じゃん", "でしょ", "かも")
-# 日文自然半句／段落結尾：遇到這些連接詞或逗號代表前半句已成段落，不需硬拖等整句講完
-_CLAUSE_ENDINGS = ("、", "けど", "けれど", "けどさ", "から", "ので", "のに", "って", "けども", "だし", "てさ", "てね")
-_EN_COMPLETE_ENDINGS = (".", "!", "?")
-_EN_CLAUSE_ENDINGS = (",", " but", " because", " so", " though", " right", " wait")
-
-# 段落切分設定：半句或一句講到段落（自然氣口或子句結尾）就切出翻譯，每段只翻一次絕不重翻三次
-SPEED_PRESETS = {
-    "fast": {"silence_end_sec": 0.24, "max_speech_sec": 3.6, "min_speech_sec": 0.16},
-    "balanced": {"silence_end_sec": 0.28, "max_speech_sec": 4.2, "min_speech_sec": 0.16},
-    "complete": {"silence_end_sec": 0.50, "max_speech_sec": 6.5, "min_speech_sec": 0.25},
+SILERO_MODEL_PATH=BASE_DIR/"models"/"silero_vad.onnx"
+SILERO_DOWNLOAD_URL="https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx"
+SAMPLE_RATE=SR=16000;FRAME_SAMPLES=FS=512;CONTEXT_SAMPLES=CS=64;PRE_ROLL_FRAMES=PR=18
+F32,_cat,_z=np.float32,np.concatenate,np.zeros
+_HANN,_TH=np.hanning(FS).astype(F32),float(np.tanh(1.15))
+_rms=lambda a:float(np.sqrt(np.mean(a*a)))
+_RULES={
+ "ja":(tuple("。 ！ ？ ! ? ね よ な た だ です ます かな よね ぞ わ 草 じゃん でしょ かも".split()),
+       tuple("、 けど けれど けどさ から ので のに って けども だし てさ てね".split()),10,13),
+ "en":((".","!","?"),(","," but"," because"," so"," though"," right"," wait"),6,9),
 }
-
+SPEED_PRESETS={k:dict(zip(("silence_end_sec","max_speech_sec","min_speech_sec"),v)) for k,v in (("fast",(.24,3.6,.16)),("balanced",(.28,4.2,.16)),("complete",(.5,6.5,.25)))}
 
 @dataclass
 class VADEvent:
-    utterance_id: int
-    audio: np.ndarray
-    is_final: bool
-
+ utterance_id:int;audio:np.ndarray;is_final:bool;active_speech_ms:int=0;was_forced_split:bool=False
 
 class AdaptiveVADSegmenter:
-    """
-    使用 faster-whisper 內建 Silero VAD ONNX 模型，維持跨幀 LSTM 隱藏狀態 (h, c, context)：
-    - 永不清空的 576ms 連續環形預錄緩衝 + 雙門檻遲滯，防句首吃字。
-    - 前端輕量動態音量追蹤（Streaming AGC），低音量也能穩定觸發。
-    - 連續靜音 2 秒自動重置 LSTM 狀態，根治長時間看台漂移漏句。
-    - 採單句俐落切分（0.28s 停頓即送出），徹底避免長句反覆重翻三次的閱讀疲勞。
-    """
+ def __init__(s,speed="balanced",threshold=.38,silence_end_sec=.45):
+  s.threshold=threshold;s.speed=speed if speed in SPEED_PRESETS else "balanced"
+  s.base_silence_sec=max(.2,min(1.,float(silence_end_sec)))
+  s._ss,s._in=None,set();s._init_silero()
+  s._nid,s._cid,s._rg,s._fr,s._sc,s._ac=1,0,deque(maxlen=PR),[],[],[]
+  s.reset()
 
-    def __init__(self, speed: str = "balanced", threshold: float = 0.38, silence_end_sec: float = 0.45) -> None:
-        self.threshold = threshold
-        self.speed = speed if speed in SPEED_PRESETS else "balanced"
-        self.base_silence_sec = max(0.20, min(1.00, float(silence_end_sec)))
-        self._vad_session = None
-        self._vad_input_names: set[str] = set()
-        self._init_silero()
+ def _init_silero(s):
+  try:
+   import onnxruntime as ort
+   mp=SILERO_MODEL_PATH
+   if not mp.exists():mp.parent.mkdir(parents=True,exist_ok=True);ureq.urlretrieve(SILERO_DOWNLOAD_URL,str(mp))
+   o=ort.SessionOptions();o.inter_op_num_threads=o.intra_op_num_threads=1
+   s._ss=ort.InferenceSession(str(mp),providers=["CPUExecutionProvider"],sess_options=o)
+   s._in={i.name for i in s._ss.get_inputs()}
+  except Exception:s._ss,s._in=None,set()
 
-        self._h = np.zeros((1, 1, 128), dtype=np.float32)
-        self._c = np.zeros((1, 1, 128), dtype=np.float32)
-        self._ctx = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+ def set_speed(s,speed):
+  if speed in SPEED_PRESETS:s.speed=speed
+ def set_threshold(s,threshold):s.threshold=max(.1,min(.95,float(threshold)))
+ def set_silence_sec(s,sec):s.base_silence_sec=max(.2,min(1.,float(sec)))
 
-        self._residual = np.zeros(0, dtype=np.float32)
-        self._ring: deque[np.ndarray] = deque(maxlen=PRE_ROLL_FRAMES)
-        self._frames_since_last_end = PRE_ROLL_FRAMES
+ def set_hangover_hint(s,text_jp,utterance_id=0,is_preview=False,language="ja"):
+  t=text_jp.strip()
+  if not t:s._hv=None;return
+  lg="en" if language=="en" else "ja";ce,cl,cm,lm=_RULES[lg]
+  ck=t.lower() if lg=="en" else t;sz=len(ck.split()) if lg=="en" else len(ck)
+  if ck.endswith(ce):
+   s._hv=max(.16,s.base_silence_sec-.14)
+   if is_preview and utterance_id and sz>=cm:s._cs=utterance_id
+  elif ck.endswith(cl):
+   s._hv=max(.16,s.base_silence_sec-.12)
+   if is_preview and utterance_id and sz>=lm:s._cs=utterance_id
+  else:s._hv=None
 
-        self._speech_frames: list[np.ndarray] = []
-        self._in_speech = False
-        self._speech_samples = 0
-        self._silence_samples = 0
-        self._last_preview_samples = 0
-        self._next_utt_id = 1
-        self._current_utt_id = 0
-        self._hangover_override_sec: float | None = None
-        self._clause_split_utt_id: int = 0
-        self._idle_silence_frames = 0
-        self._running_rms = 0.06
-        self.last_prob: float = 0.0
-        self.last_rms: float = 0.0
+ def _clr(s):
+  s._fr.clear();s._sc.clear();s._ac.clear()
+  s._sp=s._sl=s._lp=s._cs=0;s._li=-1;s._hv=None
 
-    def _init_silero(self) -> None:
-        """直接以 onnxruntime 載入獨立的 models/silero_vad.onnx，完全不依賴 faster-whisper。"""
-        try:
-            import onnxruntime as ort
+ def reset(s):
+  s._h,s._c,s._x,s._rs=_z((1,1,128),F32),_z((1,1,128),F32),_z(CS,F32),_z(0,F32)
+  s._rg.clear();s._clr();s._sn,s._on,s._id,s._rr,s.last_prob,s.last_rms=PR,False,0,.06,0.,0.
+  s._hr=s._hd=0;s._hl=-1.
 
-            if not SILERO_MODEL_PATH.exists():
-                SILERO_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-                urllib.request.urlretrieve(SILERO_DOWNLOAD_URL, str(SILERO_MODEL_PATH))
+ def _hp(s,f,r,p):
+  sth=max(.15,s.threshold-.05)
+  if r<.012 or p>=sth:s._hr=s._hd=0;s._hl=-1.;return p
+  x=f-float(f.mean());F=np.fft.rfft(x*_HANN);P=F.real*F.real+F.imag*F.imag;sp=P[10:177];es=float(sp.sum())+1e-12
+  if es/(float(P.sum())+1e-12)<.78:s._hr=s._hd=0;s._hl=-1.;return p
+  kp=int(sp.argmax());pk=float(sp[max(0,kp-3):min(sp.size,kp+4)].sum())
+  sf=float(np.exp(np.mean(np.log(sp+1e-12)))/(np.mean(sp)+1e-12))
+  if pk/es>.975 or sf>.16:s._hr=s._hd=0;s._hl=-1.;return p
+  A=np.fft.rfft(x,1024);ac=np.fft.irfft(A.real*A.real+A.imag*A.imag,1024)[16:49];bi=int(ac.argmax())
+  if float(ac[bi])/(float(np.dot(x,x))+1e-12)<.62:s._hr=s._hd=0;s._hl=-1.;return p
+  dn=float(ac[bi-1]-2*ac[bi]+ac[bi+1]) if 0<bi<32 else 0.
+  d=.5*float(ac[bi-1]-ac[bi+1])/dn if dn<-1e-12 else 0.
+  lg=16.+bi+d;dl=abs(lg-s._hl) if s._hl>0 else 0.
+  if s._hl>0:
+   if .04<dl<2.2:s._hd=min(6,s._hd+1)
+   elif dl<=.02 or dl>=2.2:s._hd=max(0,s._hd-1)
+  s._hl=lg;s._hr+=1;kth=max(.1,s.threshold-.14)
+  return max(p,min(.95,sth+.09) if (s._hr>=4 and s._hd>=2) else (min(.9,kth+.04) if s._hd>=2 else p))
 
-            opts = ort.SessionOptions()
-            opts.inter_op_num_threads = 1
-            opts.intra_op_num_threads = 1
-            self._vad_session = ort.InferenceSession(
-                str(SILERO_MODEL_PATH),
-                providers=["CPUExecutionProvider"],
-                sess_options=opts,
-            )
-            self._vad_input_names = {inp.name for inp in self._vad_session.get_inputs()}
-        except Exception:
-            self._vad_session = None
-            self._vad_input_names = set()
+ def _prob(s,f):
+  r=_rms(f);s.last_rms=r
+  if r>.002:a=.25 if r>2.*s._rr else .04;s._rr=(1.-a)*s._rr+a*r
+  g=min(6.,max(.25,.08/max(s._rr,.004)));g=min(g,.92/max(float(np.max(np.abs(f))),1e-6))
+  vf=(np.tanh(f*(g*1.15))/_TH).astype(F32,copy=False)
+  if s._ss is not None:
+   try:
+    inp=_cat([s._x,vf]).reshape(1,FS+CS).astype(F32);s._x=vf[-CS:].copy()
+    if "state" in s._in:
+     o,st=s._ss.run(None,{"input":inp,"state":_cat([s._h,s._c],0),"sr":np.array(SR,np.int64)})
+     s._h,s._c=st[:1],st[1:2]
+    else:o,s._h,s._c=s._ss.run(None,{"input":inp,"h":s._h,"c":s._c})
+    s.last_prob=s._hp(f,r,float(o.reshape(-1)[0]));return s.last_prob
+   except Exception:pass
+  s.last_prob=min(1.,_rms(vf)*18.);return s.last_prob
 
-    def set_speed(self, speed: str) -> None:
-        if speed in SPEED_PRESETS:
-            self.speed = speed
+ def _val(s,mi,anc):
+  sc=s._sc;n=len(sc)
+  lo,hi=(max(mi,s._li-3),min(n-2,s._li+9)) if (anc and s._li>=0) else (max(mi,n-13),n-2)
+  if lo>hi:lo,hi=max(mi,n-13),n-2
+  return n-1 if (lo>hi or n<3) else min(range(lo,hi+1),key=lambda t:.25*sc[t-1]+.5*sc[t]+.25*sc[t+1])
 
-    def set_threshold(self, threshold: float) -> None:
-        self.threshold = max(0.1, min(0.95, float(threshold)))
+ def feed_events(s,chunk)->list[VADEvent]:
+  if not chunk.size:return []
+  pr=SPEED_PRESETS[s.speed]
+  se=int((s._hv if s._hv is not None else s.base_silence_sec)*SR)
+  mxs,mns,grd=int(pr["max_speech_sec"]*SR),int(pr["min_speech_sec"]*SR),int(.45*SR)
+  mp,ms,mc=int(max(.16,s.base_silence_sec*.55)*SR),int(1.6*SR),int(1.35*SR)
+  sth,kth=max(.15,s.threshold-.05),max(.1,s.threshold-.14)
+  d=_cat([s._rs,chunk]) if s._rs.size else chunk;evs,off,tot=[],0,d.size
+  while off+FS<=tot:
+   f=d[off:off+FS];off+=FS;p=s._prob(f)
+   sc=p*(s.last_rms/max(s._rr,.004));s._rg.append((f,sc))
+   if not s._on:
+    s._sn+=1
+    if p>=sth:
+     s._on,s._id,s._cid,s._nid,s._hv,s._cs,s._lp,s._li=True,0,s._nid,s._nid+1,None,0,0,-1
+     tk=min(len(s._rg),max(2,min(PR,s._sn+2)));rs=list(s._rg)[-tk:]
+     s._fr,s._sc,s._ac,s._sp,s._sl=[x[0] for x in rs],[x[1] for x in rs],[False]*(tk-1)+[True],FS,0
+    elif p<.12:
+     s._id+=1
+     if s._id>=64:s._h.fill(0.);s._c.fill(0.);s._id=0
+    else:s._id=0
+    continue
+   isp=p>=kth;s._fr.append(f);s._sc.append(sc);s._ac.append(isp)
+   if isp:s._sp+=FS;s._sl=0
+   else:s._sl+=FS
+   cl=s._cs==s._cid and s._sp>=mc
+   if s._sl>=se or (s._sp>=ms and s._sl>=mp):
+    if s._sp>=mns:evs.append(VADEvent(s._cid,_cat(s._fr),True,s._sp*1000//SR,False))
+    s._clr();s._on,s._sn=False,0
+   elif cl or s._sp>=mxs:
+    c=s._val(max(4,mns//FS),cl);ems=sum(s._ac[:c+1])*FS*1000//SR
+    if ems>=int(pr["min_speech_sec"]*1000):evs.append(VADEvent(s._cid,_cat(s._fr[:c+1]),True,ems,True))
+    cs=max(0,c-1);s._fr,s._sc,s._ac=s._fr[cs:],s._sc[cs:],s._ac[cs:]
+    s._sp=sum(s._ac)*FS;ts=0
+    for a in reversed(s._ac):
+     if a:break
+     ts+=FS
+    s._sl,s._on,s._cid,s._nid,s._lp,s._li,s._hv,s._cs=ts,True,s._nid,s._nid+1,0,-1,None,0
+   else:
+    sec=s._sp/SR;iv=int((.45 if sec<1.5 else (.65 if sec<=2.8 else .85))*SR)
+    if isp and not s._sl and s._hv is None and p>=kth+.08 and s._sp-s._lp>=iv and mxs-s._sp>=grd:
+     s._lp,s._li=s._sp,len(s._fr)-1
+     evs.append(VADEvent(s._cid,_cat(s._fr),False,s._sp*1000//SR,False))
+  s._rs=d[off:];return evs
 
-    def set_silence_sec(self, sec: float) -> None:
-        self.base_silence_sec = max(0.20, min(1.00, float(sec)))
-
-    def set_hangover_hint(
-        self,
-        text_jp: str,
-        utterance_id: int = 0,
-        is_preview: bool = False,
-        language: str = "ja",
-    ) -> None:
-        """依日文／英文預覽的段落結尾動態決定切句時機：
-        - 半句／段落已成形（逗號、句尾詞、連接詞）就縮短氣口門檻，立刻切出翻譯。
-        - 若連講不停但預覽已達完整半句段落，主動觸發半句切分。
-        """
-        t = text_jp.strip()
-        if not t:
-            self._hangover_override_sec = None
-            return
-        if language == "en":
-            tl = t.lower()
-            words = len(tl.split())
-            if tl.endswith(_EN_COMPLETE_ENDINGS):
-                self._hangover_override_sec = max(0.16, self.base_silence_sec - 0.14)
-                if is_preview and utterance_id and words >= 6:
-                    self._clause_split_utt_id = utterance_id
-            elif tl.endswith(_EN_CLAUSE_ENDINGS):
-                self._hangover_override_sec = max(0.16, self.base_silence_sec - 0.12)
-                if is_preview and utterance_id and words >= 9:
-                    self._clause_split_utt_id = utterance_id
-            else:
-                self._hangover_override_sec = None
-            return
-
-        if t.endswith(_COMPLETE_ENDINGS):
-            self._hangover_override_sec = max(0.16, self.base_silence_sec - 0.14)
-            if is_preview and utterance_id and len(t) >= 10:
-                self._clause_split_utt_id = utterance_id
-        elif t.endswith(_CLAUSE_ENDINGS):
-            # 半句段落已講完：只要極短氣口即可切出先翻，下一句再視語意決定要不要修正前句
-            self._hangover_override_sec = max(0.16, self.base_silence_sec - 0.12)
-            if is_preview and utterance_id and len(t) >= 13:
-                self._clause_split_utt_id = utterance_id
-        else:
-            self._hangover_override_sec = None
-
-    def reset(self) -> None:
-        self._h = np.zeros((1, 1, 128), dtype=np.float32)
-        self._c = np.zeros((1, 1, 128), dtype=np.float32)
-        self._ctx = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
-        self._residual = np.zeros(0, dtype=np.float32)
-        self._ring.clear()
-        self._frames_since_last_end = PRE_ROLL_FRAMES
-        self._speech_frames.clear()
-        self._in_speech = False
-        self._speech_samples = 0
-        self._silence_samples = 0
-        self._last_preview_samples = 0
-        self._hangover_override_sec = None
-        self._clause_split_utt_id = 0
-        self._idle_silence_frames = 0
-        self._running_rms = 0.06
-        self.last_prob = 0.0
-
-    def _speech_prob(self, frame: np.ndarray) -> float:
-        rms = float(np.sqrt(np.mean(frame * frame)))
-        self.last_rms = rms
-        if rms > 0.002:
-            self._running_rms = 0.96 * self._running_rms + 0.04 * rms
-        vad_gain = min(6.0, max(1.0, 0.08 / max(self._running_rms, 0.004)))
-        vad_frame = np.clip(frame * vad_gain, -1.0, 1.0).astype(np.float32, copy=False)
-
-        if self._vad_session is not None:
-            try:
-                inp = np.concatenate([self._ctx, vad_frame]).reshape(1, FRAME_SAMPLES + CONTEXT_SAMPLES).astype(np.float32)
-                self._ctx = vad_frame[-CONTEXT_SAMPLES:].copy()
-                if "state" in self._vad_input_names:
-                    # Silero v5/v6 單一 state tensor 格式 (2, 1, 128)
-                    state = np.concatenate([self._h, self._c], axis=0)
-                    out, new_state = self._vad_session.run(
-                        None,
-                        {"input": inp, "state": state, "sr": np.array(SAMPLE_RATE, dtype=np.int64)},
-                    )
-                    self._h = new_state[:1]
-                    self._c = new_state[1:2]
-                else:
-                    # faster-whisper 內建 Silero 格式 (input, h, c)
-                    out, self._h, self._c = self._vad_session.run(
-                        None,
-                        {"input": inp, "h": self._h, "c": self._c},
-                    )
-                prob = float(out.reshape(-1)[0])
-                self.last_prob = prob
-                return prob
-            except Exception:
-                pass
-        prob = min(1.0, float(np.sqrt(np.mean(vad_frame * vad_frame))) * 18.0)
-        self.last_prob = prob
-        return prob
-
-    def feed_events(self, chunk: np.ndarray) -> list[VADEvent]:
-        """輸入 16kHz float32 音訊，依自然停頓切分出單句定稿事件（不重複輸出多餘草稿）。"""
-        if chunk.size == 0:
-            return []
-
-        preset = SPEED_PRESETS[self.speed]
-        effective_silence_sec = (
-            self._hangover_override_sec
-            if self._hangover_override_sec is not None
-            else self.base_silence_sec
-        )
-        silence_end_samples = int(effective_silence_sec * SAMPLE_RATE)
-        max_speech_samples = int(preset["max_speech_sec"] * SAMPLE_RATE)
-        min_speech_samples = int(preset["min_speech_sec"] * SAMPLE_RATE)
-        preview_interval_samples = int(JP_PREVIEW_INTERVAL_SEC * SAMPLE_RATE)
-        preview_guard_samples = int(0.35 * SAMPLE_RATE)
-        mid_pause_samples = int(max(0.16, self.base_silence_sec * 0.55) * SAMPLE_RATE)
-        mid_speech_samples = int(1.6 * SAMPLE_RATE)
-        min_clause_split_samples = int(1.35 * SAMPLE_RATE)
-
-        start_th = max(0.15, self.threshold - 0.05)
-        keep_th = max(0.10, self.threshold - 0.14)
-
-        data = np.concatenate([self._residual, chunk]) if self._residual.size else chunk
-        events: list[VADEvent] = []
-
-        offset = 0
-        total = data.size
-        while offset + FRAME_SAMPLES <= total:
-            frame = data[offset : offset + FRAME_SAMPLES]
-            offset += FRAME_SAMPLES
-
-            self._ring.append(frame)
-            prob = self._speech_prob(frame)
-
-            if not self._in_speech:
-                self._frames_since_last_end += 1
-                if prob >= start_th:
-                    self._in_speech = True
-                    self._idle_silence_frames = 0
-                    self._current_utt_id = self._next_utt_id
-                    self._next_utt_id += 1
-                    self._hangover_override_sec = None
-                    take_n = min(len(self._ring), max(8, min(PRE_ROLL_FRAMES, self._frames_since_last_end + 4)))
-                    ring_list = list(self._ring)
-                    self._speech_frames = ring_list[-take_n:]
-                    self._speech_samples = FRAME_SAMPLES
-                    self._silence_samples = 0
-                    self._last_preview_samples = 0
-                elif prob < 0.12:
-                    self._idle_silence_frames += 1
-                    if self._idle_silence_frames >= 64:
-                        self._h.fill(0.0)
-                        self._c.fill(0.0)
-                        self._idle_silence_frames = 0
-                else:
-                    self._idle_silence_frames = 0
-            else:
-                self._speech_frames.append(frame)
-                is_speech = prob >= keep_th
-                if is_speech:
-                    self._speech_samples += FRAME_SAMPLES
-                    self._silence_samples = 0
-                else:
-                    self._silence_samples += FRAME_SAMPLES
-
-                clause_split_ready = (
-                    self._clause_split_utt_id == self._current_utt_id
-                    and self._speech_samples >= min_clause_split_samples
-                )
-                reached_end = (
-                    self._silence_samples >= silence_end_samples
-                    or (self._speech_samples >= mid_speech_samples and self._silence_samples >= mid_pause_samples)
-                    or clause_split_ready
-                    or self._speech_samples >= max_speech_samples
-                )
-                if reached_end:
-                    if self._speech_samples >= min_speech_samples:
-                        events.append(
-                            VADEvent(
-                                utterance_id=self._current_utt_id,
-                                audio=np.concatenate(self._speech_frames),
-                                is_final=True,
-                            )
-                        )
-                    self._speech_frames.clear()
-                    self._in_speech = False
-                    self._speech_samples = 0
-                    self._silence_samples = 0
-                    self._last_preview_samples = 0
-                    self._frames_since_last_end = 0
-                    self._hangover_override_sec = None
-                    self._clause_split_utt_id = 0
-                elif (
-                    is_speech
-                    and (self._speech_samples - self._last_preview_samples) >= preview_interval_samples
-                    and (max_speech_samples - self._speech_samples) >= preview_guard_samples
-                ):
-                    # 說話過程中每 0.45 秒送出日文即時預覽（僅更新日文原文，不觸發中文重翻）
-                    self._last_preview_samples = self._speech_samples
-                    events.append(
-                        VADEvent(
-                            utterance_id=self._current_utt_id,
-                            audio=np.concatenate(self._speech_frames),
-                            is_final=False,
-                        )
-                    )
-
-        self._residual = data[offset:]
-        return events
-
-    def feed(self, chunk: np.ndarray) -> list[np.ndarray]:
-        return [ev.audio for ev in self.feed_events(chunk) if ev.is_final]
+ def feed(s,chunk)->list[np.ndarray]:return [e.audio for e in s.feed_events(chunk) if e.is_final]
