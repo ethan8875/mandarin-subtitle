@@ -1,0 +1,173 @@
+"""一鍵產出 LiveJP Caption v3.3.0 三版本乾淨發行包（零個資、零 API Key）。"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import sys
+import zipfile
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE_DIR))
+
+from app.config import AppConfig
+
+VERSION = "v3.3.0"
+DIST_DIR = BASE_DIR / "dist"
+
+COMMON_FILES = [
+    "main.py",
+    "README.md",
+    "操作手冊.md",
+    "LICENSE",
+    "LiveJP_Caption.exe",
+    "bin/chrome_audio.exe",
+    "glossary/vtuber_glossary.xlsx",
+    "scripts/build_glossary.py",
+    "scripts/chrome_audio.cs",
+    "scripts/launcher.cs",
+    "scripts/app_icon.ico",
+]
+
+CPU_REQUIREMENTS = "\n".join([
+    "PySide6-Essentials>=6.7.0",
+    "onnxruntime>=1.18.0",
+    "PyAudioWPatch>=0.2.12.6",
+    "numpy>=1.26.0",
+    "pykakasi>=2.3.0",
+]) + "\n"
+
+SETUP_COMMON_HEAD = """@echo off
+cd /d "%~dp0"
+set "P="
+for %%v in (3.11 3.12) do if not defined P py -%%v --version >nul 2>nul && set "P=py -%%v"
+if not defined P where python >nul 2>nul && set "P=python"
+if not defined P goto E
+set "PY=.venv\\Scripts\\python.exe"
+if not exist "%PY%" (%P% -m venv .venv || goto E)
+set PI="%PY%" -m pip install --no-cache-dir
+%PI% -r requirements.txt || goto E
+"""
+
+SETUP_TRIM_QT = (
+    '"%PY%" -c "import shutil as S,pathlib as P;d=P.Path(\'.venv/Lib/site-packages/PySide6\');'
+    'm=\'Core Gui Widgets Svg SvgWidgets\'.split();'
+    'k={*\'__init__.py _config.py _git_pyside_version.py py.typed pyside6.abi3.dll support plugins\'.split(),'
+    '*(f\'Qt{x}.pyd\'for x in m),*(f\'Qt6{x}.dll\'for x in m)};'
+    '[S.rmtree(x,1)if x.is_dir()else x.unlink(1)for x in d.iterdir()if x.name not in k and x.name.lower()[:5]not in{\'msvcp\',\'vcrun\',\'concr\',\'d3dco\'}];'
+    '[S.rmtree(x,1)for x in(d/\'plugins\').iterdir()if x.name not in\'platforms styles imageformats iconengines\'.split()]"\n'
+)
+
+SETUP_TAIL = """if not exist glossary\\vtuber_glossary.xlsx "%PY%" scripts\\build_glossary.py
+set "C=C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
+if exist "%C%" (
+  if not exist bin mkdir bin
+  if not exist bin\\chrome_audio.exe "%C%" /nologo /t:exe /out:bin\\chrome_audio.exe scripts\\chrome_audio.cs
+  if not exist LiveJP_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\\app_icon.ico /out:LiveJP_Caption.exe scripts\\launcher.cs
+)
+echo Setup Complete! Run LiveJP_Caption.exe
+pause & exit /b 0
+:E
+echo [ERR] Setup failed. & pause & exit /b 1
+"""
+
+
+def _make_setup_bat(cuda: bool, embedded_llm: bool) -> str:
+    parts = [SETUP_COMMON_HEAD]
+    if cuda:
+        parts.append("%PI% --no-deps nvidia-cublas-cu12\n")
+    parts.append(SETUP_TRIM_QT)
+    if embedded_llm:
+        parts.append('"%PY%" -c "import app.asr as a,app.vad as v,app.local_llm as l;a.ensure_sensevoice_model();v.AdaptiveVADSegmenter();l.ensure_llama_server()" || goto E\n')
+    else:
+        parts.append('"%PY%" -c "import app.asr as a,app.vad as v;a.ensure_sensevoice_model();v.AdaptiveVADSegmenter()" || goto E\n')
+    parts.append(SETUP_TAIL)
+    return "".join(parts)
+
+
+def _clean_config_json(**overrides) -> str:
+    cfg = AppConfig()
+    for k, v in overrides.items():
+        setattr(cfg, k, v)
+    cfg.cloud_api_key = ""
+    return json.dumps(dataclasses.asdict(cfg), ensure_ascii=False, indent=2) + "\n"
+
+
+def _add_common(zf: zipfile.ZipFile, root_name: str) -> None:
+    for rel in COMMON_FILES:
+        p = BASE_DIR / rel
+        if p.is_file():
+            zf.write(p, f"{root_name}/{rel}")
+    for p in sorted((BASE_DIR / "app").glob("*.py")):
+        zf.write(p, f"{root_name}/app/{p.name}")
+    for p in sorted((BASE_DIR / "app" / "icons").glob("*.svg")):
+        zf.write(p, f"{root_name}/app/icons/{p.name}")
+
+
+def build_all() -> list[Path]:
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    specs = [
+        (
+            f"LiveJP_Caption-{VERSION}-Embedded-GPU",
+            dict(
+                include_llama=True,
+                req_text=(BASE_DIR / "requirements.txt").read_text("utf-8"),
+                setup_text=_make_setup_bat(cuda=True, embedded_llm=True),
+                cfg_text=_clean_config_json(translator_backend="embedded", whisper_model="auto"),
+            ),
+        ),
+        (
+            f"LiveJP_Caption-{VERSION}-Ollama-Cloud",
+            dict(
+                include_llama=False,
+                req_text=(BASE_DIR / "requirements.txt").read_text("utf-8"),
+                setup_text=_make_setup_bat(cuda=True, embedded_llm=False),
+                cfg_text=_clean_config_json(translator_backend="ollama", whisper_model="auto"),
+            ),
+        ),
+        (
+            f"LiveJP_Caption-{VERSION}-CPU-Laptop",
+            dict(
+                include_llama=False,
+                req_text=CPU_REQUIREMENTS,
+                setup_text=_make_setup_bat(cuda=False, embedded_llm=False),
+                cfg_text=_clean_config_json(
+                    translator_backend="cloud_api",
+                    whisper_model="sensevoice-small",
+                    whisper_device="cpu",
+                    whisper_compute_type="int8",
+                ),
+            ),
+        ),
+    ]
+
+    outputs: list[Path] = []
+    for name, opt in specs:
+        out_zip = DIST_DIR / f"{name}.zip"
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            _add_common(zf, name)
+            zf.writestr(f"{name}/requirements.txt", opt["req_text"])
+            zf.writestr(f"{name}/setup.bat", opt["setup_text"].replace("\n", "\r\n"))
+            zf.writestr(f"{name}/config.json", opt["cfg_text"])
+            if opt["include_llama"]:
+                llama_dir = BASE_DIR / "bin" / "llama"
+                if not (llama_dir / "llama-server.exe").is_file():
+                    raise FileNotFoundError("找不到 bin/llama/llama-server.exe")
+                for f in sorted(llama_dir.iterdir()):
+                    if f.is_file() and (f.name == "llama-server.exe" or f.suffix.lower() == ".dll"):
+                        zf.write(f, f"{name}/bin/llama/{f.name}")
+        outputs.append(out_zip)
+    return outputs
+
+
+if __name__ == "__main__":
+    zips = build_all()
+    for z in zips:
+        mb = z.stat().st_size / (1024 * 1024)
+        with zipfile.ZipFile(z) as zf:
+            names = zf.namelist()
+            bad = [n for n in names if any(b in n for b in ("PROGRESS.md", "tasks/", "研發歷程", ".venv/", "models/"))]
+            assert not bad, f"Leaked private files in {z.name}: {bad}"
+            cfg = json.loads(zf.read(f"{z.stem}/config.json").decode("utf-8"))
+            assert cfg.get("cloud_api_key", "") == "", f"Non-empty API key in {z.name}!"
+        print(f"BUILT: {z.name} ({mb:.2f} MB, {len(names)} files, backend={cfg['translator_backend']}, asr={cfg['whisper_model']})")

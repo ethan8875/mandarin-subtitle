@@ -3,6 +3,7 @@
 venv/
 models/
 bin/llama/
+dist/
 __pycache__/
 *.py[cod]
 *$py.class

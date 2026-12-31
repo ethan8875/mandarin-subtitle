@@ -42,18 +42,23 @@
 
 ## 快速安裝與啟動
 
-### 1. 下載專案
-點擊 GitHub 頁面右上角 **Code → Download ZIP** 解壓縮，或使用 Git：
-```powershell
-git clone https://github.com/ethan8875/mandarin-subtitle.git
-cd mandarin-subtitle
-```
+### 1. 依電腦規格下載對應版本
+前往 **[Releases 最新版本頁面](https://github.com/ethan8875/mandarin-subtitle/releases/latest)**，依你的電腦挑 **1 個** `.zip` 下載並解壓縮：
+
+| 下載檔案 | 適合對象 | 說明 |
+| :--- | :--- | :--- |
+| **`LiveJP_Caption-v3.3.0-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
+| **`LiveJP_Caption-v3.3.0-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`LiveJP_Caption-v3.3.0-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
+
+> 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
 
 ### 2. 一鍵安裝環境
-雙擊資料夾內的 **`setup.bat`**，腳本會自動建立 `.venv` 虛擬環境、安裝相依套件、下載預設模型、產生詞彙表並編譯啟動檔。
+解壓縮後，雙擊資料夾內的 **`setup.bat`**（需預先安裝 Python 3.11 或 3.12），腳本會自動建立 `.venv` 虛擬環境、安裝所需套件並準備執行檔。
 
 ### 3. 啟動程式
-安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！（預設使用內建翻譯引擎，**不需另外啟動 Ollama**；首次開啟會自動下載模型並在狀態列顯示下載百分比。）
+安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！
+- 選擇 **內建本機** 時**不需另外安裝或啟動 Ollama**；第一次按下「啟動字幕」會自動下載 `Qwen3-4B` 與語音模型，頂部狀態列會即時顯示**下載進度百分比（`%`）與 MB 數**，下載完畢後即 100% 離線運行。
 
 ---
 
