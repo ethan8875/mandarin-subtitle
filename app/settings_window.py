@@ -1,6 +1,7 @@
 """Sumi-Studio (墨石播控) 控制與設定面板：Win11 無縫深色標題列、膠囊導覽、無框卡片與平滑開關。"""
 from __future__ import annotations
 
+import os
 import re
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
@@ -18,6 +19,7 @@ from app.theme import (
     SegmentedControl, SettingCard, StatusDot, ToggleSwitch, apply_win11_chrome, svg_icon,
 )
 from app.translator import list_ollama_models as lol
+from app.window_tracker import clean_stream_title as clean_win_title, list_active_video_windows as lwin
 
 _LP = re.compile(r"\s*\[Loopback\]\s*", re.I)
 _TEL = re.compile(r"(ASR\s+\d+ms\s*\+\s*翻譯\s+\d+ms)")
@@ -163,6 +165,7 @@ class SettingsWindow(QWidget):
         self._st_main.setObjectName("stMain")
         self._st_tel = QLabel("尚未啟動即時字幕")
         self._st_tel.setObjectName("stTel")
+        self._st_tel.setMinimumWidth(0)
         tl.addWidget(self._st_main)
         tl.addWidget(self._st_tel)
         hl.addLayout(tl, 1)
@@ -264,9 +267,9 @@ class SettingsWindow(QWidget):
 
         c1 = self._sec(lay, "語音辨識")
         self._dev = AutoRefreshComboBox(self.refresh_audio_devices)
-        self._dev.setFixedWidth(244)
+        self._dev.setFixedWidth(232)
         self._dev.currentIndexChanged.connect(self._chg)
-        c1.add_row("擷取音訊裝置", self._dev, "預設只抓 Chrome 直播音訊，排除遊戲與語音")
+        c1.add_row("擷取音訊來源", self._dev, "自動追蹤瀏覽器／播放器，排除遊戲與語音")
 
         sg_m = self._seg("自動:auto|日文:kotoba-whisper|英文:distil-whisper|CPU:sensevoice-small", c, "whisper_model", 232)
         c1.add_row("語音辨識模型", sg_m, "自動依直播語種切換特化模型")
@@ -295,7 +298,7 @@ class SettingsWindow(QWidget):
         has_exe, has_mod = is_embedded_ready()
         self._emb_badge = QLabel("Qwen3-4B · 已就緒" if (has_exe and has_mod) else "Qwen3-4B · 啟動時自動下載")
         self._emb_badge.setObjectName("embOk" if (has_exe and has_mod) else "embDl")
-        self._row_emb = c2.add_row("內建翻譯模型", self._emb_badge, "免安裝 Ollama，隨程式自動啟動並使用 Vulkan GPU 加速")
+        self._row_emb = c2.add_row("內建翻譯模型", self._emb_badge, "免裝 Ollama，自動啟動並以 Vulkan GPU 加速")
 
         self._co = AutoRefreshComboBox(self.refresh_ollama_models)
         self._co.setFixedWidth(244)
@@ -338,9 +341,9 @@ class SettingsWindow(QWidget):
         c2 = self._sec(lay, "視窗追蹤與互動")
         toggles = []
         for title, sub, k in (
-            ("自動追蹤 Chrome 視窗", "字幕自動跟隨直播視窗移動與縮放", "auto_track_chrome"),
+            ("自動追蹤影片視窗", "字幕自動跟隨瀏覽器或影片播放器移動與縮放", "auto_track_chrome"),
             ("鎖定在影片中央下方", "自動辨識一般／劇院／全螢幕並貼齊影片底部", "lock_video_bottom_center"),
-            ("切離直播視窗自動隱藏", "跳離影片頁、首頁或遊戲視窗時瞬間隱藏清空", "hide_when_not_watching"),
+            ("切離影片視窗自動隱藏", "跳離影片分頁、播放器或遊戲視窗時瞬間隱藏清空", "hide_when_not_watching"),
             ("鎖定字幕點擊穿透", "開啟後滑鼠直接穿透至後方影片（Alt+L 切換）", "click_through"),
         ):
             sw = ToggleSwitch(getattr(c, k))
@@ -373,12 +376,26 @@ class SettingsWindow(QWidget):
     def refresh_audio_devices(self) -> None:
         cb, c = self._dev, self.config
         cb.clear()
-        cb.addItem("自動（僅 Chrome）", ("chrome_only", None))
-        sel = 0
-        for i, d in enumerate(ldev(), 1):
-            cb.addItem(_LP.sub("", d.name).strip(), ("system", d.index))
+        cb.addItem("自動（所有瀏覽器／播放器）", ("chrome_only", None, "auto"))
+        sel, idx = 0, 1
+        seen_apps: set[str] = set()
+        for w in lwin(os.getpid()):
+            seen_apps.add(w.process_name)
+            app_lbl = w.process_name.replace(".exe", "")
+            ttl = clean_win_title(w.title)[:18]
+            cb.addItem(f"視窗：{app_lbl} ({ttl})" if ttl else f"視窗：{app_lbl}", ("chrome_only", None, w.process_name))
+            if c.audio_mode == "chrome_only" and c.target_app == w.process_name:
+                sel = idx
+            idx += 1
+        if c.audio_mode == "chrome_only" and c.target_app != "auto" and c.target_app not in seen_apps:
+            cb.addItem(f"視窗：{c.target_app.replace('.exe', '')}", ("chrome_only", None, c.target_app))
+            sel = idx
+            idx += 1
+        for d in ldev():
+            cb.addItem(f"系統：{_LP.sub('', d.name).strip()}", ("system", d.index, "auto"))
             if c.audio_mode == "system" and c.audio_device_index == d.index:
-                sel = i
+                sel = idx
+            idx += 1
         cb.setCurrentIndex(sel)
 
     @_gd
@@ -435,7 +452,8 @@ class SettingsWindow(QWidget):
         elif "運行" in text:
             self._dot.set_state("live")
             self._st_main.setText("即時翻譯運行中")
-            self._st_tel.setText(text)
+            parts = [p.strip() for p in text.split("|") if p.strip()]
+            self._st_tel.setText(" · ".join(parts[1:]) if len(parts) >= 2 else text)
             self._refresh_emb_badge()
         elif "暫停" in text:
             self._dot.set_state("paused")
@@ -473,8 +491,8 @@ class SettingsWindow(QWidget):
         if self._ld:
             return
         c = self.config
-        if isinstance(d := self._dev.currentData(), tuple) and len(d) == 2:
-            c.audio_mode, c.audio_device_index = d
+        if isinstance(d := self._dev.currentData(), tuple) and len(d) == 3:
+            c.audio_mode, c.audio_device_index, c.target_app = d
         for o, k, g in self._b:
             setattr(o, k, g())
         c.save()

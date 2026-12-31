@@ -25,7 +25,7 @@ from app.overlay import OverlayWindow
 from app.pipeline import CaptionPipeline
 from app.settings_window import SettingsWindow
 from app.theme import create_brand_icon as _create_app_icon
-from app.window_tracker import clean_stream_title as ct,find_target_chrome_window as fw,is_watching_stream_foreground as wf
+from app.window_tracker import clean_stream_title as ct,find_target_media_window as fw,is_watching_media_foreground as wf
 
 class PipelineBridge(QObject):
   caption_received,status_received=Signal(object),Signal(str)
@@ -48,7 +48,7 @@ def main():
 
   def on_cap(it):
     st[2],st[1]=time.monotonic(),0; ov.update_caption(it); hw.add_record(it)
-    if not st[0] and (not cfg.hide_when_not_watching or wf(pid)) and not ov.isVisible(): ov.show()
+    if not st[0] and (not cfg.hide_when_not_watching or wf(pid,cfg.target_app)) and not ov.isVisible(): ov.show()
 
   def t_run():
     if pl.is_running: pl.stop(); sw.set_running_state(False); ov.hide()
@@ -72,11 +72,11 @@ def main():
   ): sg.connect(fn)
 
   def on_tick():
-    if w:=fw():
+    if w:=fw(cfg.target_app):
       if t:=ct(w.title): pl.set_auto_title(t)
       ov.apply_tracked_window(w)
     if st[0] or ov._drag_offset is not None: return
-    if cfg.hide_when_not_watching and not wf(pid):
+    if cfg.hide_when_not_watching and not wf(pid,cfg.target_app):
       st[2],st[1]=0.,0; ov.hide(); ov.clear_captions(); return
     if ov._hovered: return
     rec=st[2]>0 and time.monotonic()-st[2]<=max(2.,float(cfg.idle_hide_seconds))

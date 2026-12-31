@@ -16,7 +16,7 @@ _pf=lambda *a:field(default_factory=lambda:OverlayProfile(*a))
 
 @dataclass
 class AppConfig:
-  audio_mode:s="chrome_only";audio_device_index:i|None=None
+  audio_mode:s="chrome_only";audio_device_index:i|None=None;target_app:s="auto"
   vad_threshold:f=.38;vad_silence_sec:f=.45;filter_singing_hallucinations:b=T
   whisper_model:s="auto";asr_language:s="auto";whisper_device:s="cuda";whisper_compute_type:s="float16"
   translator_backend:s="embedded";ollama_url:s="http://127.0.0.1:11434";ollama_model:s=_OL

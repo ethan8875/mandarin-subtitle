@@ -26,7 +26,7 @@ class CaptionPipeline:
   s._fq=queue.Queue(6);s._plk,s._lpv,s._aev=threading.Lock(),None,threading.Event()
   s._llk,s._lpd,s._lev=threading.Lock(),[],threading.Event()
   s._lfi,s._ljp,s._pc,s._tit,s._dl,s._wu,s._last_final_jp_at=None,"",None,"",None,0.,("",0.)
-  s._pm,s._pa,s._sig=None,False,(c.audio_mode,c.audio_device_index)
+  s._pm,s._pa,s._sig=None,False,(c.audio_mode,c.audio_device_index,c.target_app)
   s.vad=AdaptiveVADSegmenter("balanced",c.vad_threshold,c.vad_silence_sec)
   s.asr=WhisperASR(s._resolve_target_model(),c.whisper_device,c.whisper_compute_type,c.filter_singing_hallucinations)
   s.translator=OllamaTranslator(c.translator_backend,c.ollama_url,c.ollama_model,c.cloud_api_url,c.cloud_api_key,c.cloud_api_model,glossary,c.context_sentences,c.disable_thinking,c.retroactive_refine)
@@ -55,7 +55,7 @@ class CaptionPipeline:
    if s._run:s._pm=t;s._aev.set()
    else:s.asr.unload();s.asr.model_name=t
   elif s._pm and s._pm!=t:s._pm=None
-  if (sg:=(cfg.audio_mode,cfg.audio_device_index))!=s._sig:
+  if (sg:=(cfg.audio_mode,cfg.audio_device_index,cfg.target_app))!=s._sig:
    s._sig=sg
    if s._run:s._pa=True;s._aev.set()
   tr=s.translator;prev_bk=tr.backend
@@ -101,7 +101,11 @@ class CaptionPipeline:
  def _scap(s):
   if s._cap:s._cap.stop();s._cap=None
   c=s.config
-  s._cap,tg=(ChromeAudioCapture(s._on_ck,s.on_status),"Chrome") if c.audio_mode=="chrome_only" else (LoopbackAudioCapture(s._on_ck,c.audio_device_index,s.on_status),"系統音訊")
+  if c.audio_mode=="chrome_only":
+   tg="自動影片視窗" if c.target_app=="auto" else c.target_app.replace(".exe","")
+   s._cap=ChromeAudioCapture(s._on_ck,s.on_status,c.target_app)
+  else:
+   s._cap,tg=LoopbackAudioCapture(s._on_ck,c.audio_device_index,s.on_status),"系統音訊"
   s._wu=time.monotonic()+.5;s._cap.start();return tg
  def _reuse(s,ev):
   c=s._pc

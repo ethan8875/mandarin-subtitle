@@ -1,12 +1,16 @@
-# LiveJP Caption (`v3.3.0`) — 日／英直播全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v3.4.0`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
 
-專為 Windows 使用者在 Chrome 觀看 **YouTube / Twitch** 日文與英文直播（VTuber 雜談、遊戲實況等）打造的即時翻譯懸浮字幕桌面應用程式。
+專為 Windows 使用者觀看 **任意瀏覽器（Chrome / Edge / Firefox / Brave 等）與獨立影片播放器（VLC / PotPlayer / MPC / mpv 等）** 日文與英文直播、影片（VTuber 雜談、動畫、日劇、遊戲實況）打造的即時翻譯懸浮字幕桌面應用程式。
 
 支援 **100% 免裝 Ollama 本機離線運行**（內嵌 `llama.cpp` Vulkan GPU 引擎 + `Qwen3-4B-Instruct` 翻譯模型 + 直連 CTranslate2 Whisper / 純 ONNX SenseVoice-Small），也可切換為 **外部 Ollama** 或 **雲端 API**（Gemini / OpenAI / Groq / DeepSeek / OpenRouter），開箱即用。
 
 ---
 
-## v3.3.0 主要特色
+## v3.4.0 主要特色
+* **不限 Chrome！全 Windows 通用瀏覽器與影片播放器支援**：
+  * **自動追蹤各大瀏覽器與影音平台**：支援 Chrome、Edge、Firefox、Brave、Opera、Vivaldi 等，涵蓋 YouTube、Twitch、Bilibili、Niconico、TwitCasting、Abema、Netflix、Disney+、動畫瘋等網站。
+  * **自動支援本機影片播放器**：支援 VLC、PotPlayer、MPC-HC / MPC-BE、mpv、Windows 媒體播放器等，並可在選單直接**指定鎖定電腦上任意開啟中的視窗**。
+  * **專屬音訊隔離不變**：透過 Windows Process Loopback 只擷取目標瀏覽器或播放器音訊，依然完全排除 Discord 語音與背景遊戲音效。
 * **免安裝 Ollama！內建本機翻譯引擎（Vulkan GPU 加速）**：
   * 內嵌 `llama.cpp` (`llama-server.exe` Vulkan) 與 `Qwen3-4B-Instruct` 翻譯模型，啟動字幕時自動背景喚醒並預熱、關閉程式時自動釋放顯存，跨 NVIDIA / AMD / Intel 顯卡皆可加速。
   * 首次下載語音／翻譯模型時，頂部狀態列即時顯示**下載百分比與 MB 進度**，清楚掌握下載狀態；同時保留**外部 Ollama** 與**雲端 API** 三後端即時切換。
@@ -47,9 +51,9 @@
 
 | 下載檔案 | 適合對象 | 說明 |
 | :--- | :--- | :--- |
-| **`LiveJP_Caption-v3.3.0-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
-| **`LiveJP_Caption-v3.3.0-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
-| **`LiveJP_Caption-v3.3.0-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
+| **`LiveJP_Caption-v3.4.0-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
+| **`LiveJP_Caption-v3.4.0-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`LiveJP_Caption-v3.4.0-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
 
 > 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
 

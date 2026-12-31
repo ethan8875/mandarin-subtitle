@@ -283,10 +283,13 @@ class SettingCard(QFrame):
         tl.setSpacing(2)
         lb = QLabel(title)
         lb.setObjectName("rowTitle")
+        lb.setMinimumWidth(0)
         tl.addWidget(lb)
         if subtitle:
             sb = QLabel(subtitle)
             sb.setObjectName("rowSub")
+            sb.setWordWrap(True)
+            sb.setMinimumWidth(0)
             tl.addWidget(sb)
         hl.addLayout(tl, 1)
         hl.addWidget(control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

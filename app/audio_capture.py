@@ -5,7 +5,7 @@ from threading import Event,Thread
 from time import monotonic as mo,sleep
 import subprocess as sp,numpy as np
 from app.config import BASE_DIR
-from app.window_tracker import find_target_chrome_window as fc
+from app.window_tracker import find_target_media_window as fc
 try:import pyaudiowpatch as pa
 except ImportError:pa=None
 TARGET_SAMPLE_RATE,CHROME_HELPER_PATH=16000,BASE_DIR/"bin"/"chrome_audio.exe"
@@ -51,7 +51,8 @@ class _Cap:
   if s._t and s._t.is_alive():s._t.join(2)
  def _err(s,m):s.on_error and s.on_error(m)
 class ChromeAudioCapture(_Cap):
- _tn,active_device_name,_p="ChromeAudioCapture","Chrome 瀏覽器專屬音訊",None
+ _tn,active_device_name,_p="ProcessAudioCapture","應用程式專屬音訊",None
+ def __init__(s,on_audio_chunk,on_error=None,target_process="auto"):super().__init__(on_audio_chunk,on_error);s.target_process=target_process
  def _kill(s):
   if s._p:
    with suppress(Exception):s._p.kill()
@@ -62,20 +63,22 @@ class ChromeAudioCapture(_Cap):
   if not h.exists():return s._err(f"無:{h}")
   ev,cb,P=s._e.is_set,s.on_audio_chunk,sp.PIPE
   while not ev():
-   w=fc()
-   if not w or w.pid<=0:s._err("等Chrome");sleep(1.5);continue
+   w=fc(s.target_process)
+   if not w or w.pid<=0:s._err("等待影片視窗...");sleep(1.2);continue
+   s.active_device_name=w.process_name or "影片視窗"
    try:s._p=sp.Popen([str(h),str(w.pid)],stdout=P,stderr=P,creationflags=0x08000000)
    except Exception as e:s._err(f"{e}");sleep(2);continue
    if not (so:=s._p.stdout):break
    pid,chk=w.pid,mo()
    while not ev():
-    if (now:=mo())-chk>=2.5:
+    if (now:=mo())-chk>=1.5:
      chk=now
-     if (cw:=fc()) and cw.pid>0 and cw.pid!=pid:break
+     if (cw:=fc(s.target_process)) and cw.pid>0 and cw.pid!=pid:break
     if not (raw:=so.read(2048)):break
     if (n:=len(raw)&~1):cb(_pcm(raw[:n]))
    s._kill()
-   if not ev():sleep(1)
+   if not ev():sleep(.8)
+ProcessAudioCapture=ChromeAudioCapture
 class LoopbackAudioCapture(_Cap):
  def __init__(s,on_audio_chunk,device_index=None,on_error=None):super().__init__(on_audio_chunk,on_error);s.device_index=device_index
  def _run(s):
