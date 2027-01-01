@@ -184,6 +184,9 @@ class CaptionPipeline:
    try:
     op=lambda p:not s._stop.is_set() and s.on_caption(CI(uid,ts,tx,p,False,ms))
     zh,rf,tm=s.translator.translate_stream(tx,op,lc)
+    if s.translator.last_error:
+     s.on_status(f"翻譯錯:{s.translator.last_error}")
+     continue
     if not zh:continue
     if rf and (lf:=s._lfi):s.on_caption(CI(lf.id,lf.timestamp,lf.jp,rf,True,lf.asr_ms,lf.translate_ms,True))
     dn=CI(uid,ts,tx,zh,True,ms,tm);s._lfi=dn;s.on_caption(dn)

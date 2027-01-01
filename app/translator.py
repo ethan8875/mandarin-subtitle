@@ -6,6 +6,7 @@ _RT=rc(r"<think>[\s\S]*?</think>|<\|[^|]+\|>|/{2,}|\\{2,}|\s*/+\s*(?:no_)?(?:thi
 _META=rc(r"(?:修正後的(?:繁體|繁中)?(?:中文)?(?:譯文|翻譯|上一句)|修正後(?:的上一句)?|最終(?:繁體中文)?(?:譯文|翻譯))[：:]")
 _PFX=rc(r"^(?:(?:(?:(?:繁體)?中文|繁中|國語|口語)?(?:譯文|翻譯)|繁中|中文|修正後(?:的上一句)?)[：:]\s*)+")
 _NOTE,_NP,_KANA,REFINE_TAG,_DU=rc(r"[（(](?:註|注|說明|補充|備註|譯註)[：:][^）)]*(?:[）)]|$)"),rc(r"[\W_]+"),rc(r"[\u3040-\u309F\u30A0-\u30FF]"),"[修正前句]","http://127.0.0.1:11434"
+_BAD_SUB=rc(r"^(?:\[[^\]]{1,40}\]$|(?:HTTP\s+\d{3}|Traceback|Error:|Exception:|timed out|ConnectionRefused|WinError))|(?:\[(?:標題|名詞|前文|相關|本句|修正前句|錯|無API|內建)|你是日本VTuber|自然道地的台灣繁體中文|請提供(?:需要|要)?翻譯|抱歉[，,]?\s*我無法|無法翻譯此|As an AI|I cannot translate)",re.I)
 _P0,_P2="你是日本VTuber與多語直播即時口譯字幕員，請將[本句]譯成自然道地的台灣繁體中文口語（禁中國用語）。\n","\n2. 日本人名與暱稱維持日文原樣（念全名留全名、念暱稱留暱稱）。\n3. 依語境自然解讀ASR同音字並遵守詞彙表指定譯詞。"
 SYSTEM_PROMPT=SYSTEM_PROMPT_SIMPLE=_P0+"1. 只輸出該句自然道地的台灣繁體中文口語翻譯，絕對不要加任何前綴、解釋、引號、斜線、括號備註或換行。"+_P2
 SYSTEM_PROMPT_REFINE=_P0+"1. 第一行只輸出本句繁體中文翻譯，禁前綴、解釋、引號、斜線與括號備註。"+_P2+"\n4. 只有當本句明顯揭露前一句中文翻錯時，才在第二行輸出：[修正前句] 修正後的繁中譯文（必須是繁體中文，嚴禁輸出日文原文）；若前句沒錯絕不輸出第二行。"
@@ -50,7 +51,7 @@ class OllamaTranslator:
   cloud_api_model="gemini-2.5-flash",glossary=None,context_size=2,disable_thinking=True,retroactive_refine=False,embedded_url=""):
   s.__dict__.update(locals());s.__dict__.pop("s")
   s.base_url,s.cloud_api_url,s.embedded_url,s.context_size=base_url.rstrip("/"),cloud_api_url.rstrip("/"),embedded_url.rstrip("/"),max(0,context_size)
-  s._h,s._c,s._t=deque(maxlen=max(2,s.context_size)),KeepAliveClient(),None
+  s._h,s._c,s._t,s.last_error=deque(maxlen=max(2,s.context_size)),KeepAliveClient(),None,""
  @property
  def active_model_label(s):return "qwen3:4b (內建)" if s.backend=="embedded" else (s.cloud_api_model if s.backend=="cloud_api" else s.model)
  def clear_history(s):s._h.clear()
@@ -72,7 +73,8 @@ class OllamaTranslator:
   def cl(t):
    t=_NOTE.sub("",t).strip()
    if _META.search(t):ps=_META.split(t);t=ps[-1].strip() or ps[0].strip()
-   return _PFX.sub("",t).strip(" /\\「」\"'").lstrip("：:").strip()
+   t=_PFX.sub("",t).strip(" /\\「」\"'").lstrip("：:").strip()
+   return "" if (not t or _BAD_SUB.search(t)) else t
   ls=[*filter(None,map(str.strip,_RT.sub("",raw).split("<think>",1)[0].splitlines()))]
   if not ls:return "",None
   cz,rf=cl(ls[0]),None;nb=_NP.sub("",cz);sb=set(nb)
@@ -88,23 +90,23 @@ class OllamaTranslator:
     break
   return cz,rf
  def translate_stream(s,jp_text,on_partial=None,low_confidence=False,cancel_event=None):
-  t0,h,ce,op=time.perf_counter(),s._h,cancel_event,on_partial;ms=lambda:int((time.perf_counter()-t0)*1e3)
+  t0,h,ce,op=time.perf_counter(),s._h,cancel_event,on_partial;ms=lambda:int((time.perf_counter()-t0)*1e3);s.last_error=""
   ic=lambda:ce and ce.is_set();cr=s.retroactive_refine and bool(h);sse=s.backend in ("cloud_api","embedded")
   M=lambda r,c:dict(role=r,content=c);msl=[M("system",SYSTEM_PROMPT_REFINE if cr else SYSTEM_PROMPT_SIMPLE),M("user",s._build_user_prompt(jp_text,low_confidence))]
   pl=dict(messages=msl,stream=True)
   try:
    if s.backend=="embedded":
-    if not (eu:=s.embedded_url.strip()):return "[內建翻譯引擎未就緒]",None,ms()
-    u,hd,to=f"{eu}/v1/chat/completions",None,(5.,20.)
+    if not (eu:=s.embedded_url.strip()):s.last_error="內建翻譯引擎未就緒";return "",None,ms()
+    u,hd,to=f"{eu}/v1/chat/completions",None,(15.,25.)
     pl.update(model="qwen3-4b",temperature=.25,max_tokens=160,repeat_penalty=1.15,stop=_ST if cr else [*_ST,"\n"])
    elif s.backend=="cloud_api":
-    if not (ak:=s.cloud_api_key.strip()):return "[無API Key]",None,ms()
-    u,hd,to=f"{s.cloud_api_url}/chat/completions",{"Authorization":f"Bearer {ak}"},(6.,20.)
+    if not (ak:=s.cloud_api_key.strip()):s.last_error="未填入雲端 API Key";return "",None,ms()
+    u,hd,to=f"{s.cloud_api_url}/chat/completions",{"Authorization":f"Bearer {ak}"},(12.,25.)
     pl.update(model=s.cloud_api_model.strip(),temperature=.25,max_tokens=160)
    else:
     ml,dt=s.model.lower(),s.disable_thinking
     if dt and "qwen3" in ml and "instruct" not in ml:msl.append(M("assistant","<think>\n\n</think>\n\n"))
-    u,hd,to=f"{s.base_url}/api/chat",None,(5.,20.)
+    u,hd,to=f"{s.base_url}/api/chat",None,(15.,25.)
     pl.update(model=s.model,keep_alive="60m",options=dict(temperature=.25,num_ctx=1024,num_predict=160,repeat_penalty=1.15,stop=_ST if cr else [*_ST,"\n"]))
     if dt:pl["think"]=False
    for _ in 0,1:
@@ -125,7 +127,8 @@ class OllamaTranslator:
      if not sse and e.status==400 and "think" in pl:pl.pop("think")
      else:raise
   except Exception as e:
-   if not ic():return f"[錯:{e}]",None,ms()
+   if not ic():s.last_error=str(e)
+   return "",None,ms()
   if ic():return "",None,ms()
   pj,pz=h[-1] if h else ("","")
   kn=tuple(w for e in (s.glossary.match(pj,None,s.auto_title_hint,8) if s.glossary and pj else ()) if _KANA.search(e.target) for w in (e.target,e.source,*e.aliases) if w and _KANA.search(w) and (w in pj or w==e.target))

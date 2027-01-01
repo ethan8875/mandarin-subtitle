@@ -1,7 +1,7 @@
 """電影／廣播級雙語懸浮字幕視窗：三段式柔影描邊、防跳動固定槽位、極簡磨砂膠囊手把。"""
 from __future__ import annotations
 
-import ctypes, time
+import ctypes, re, time
 from PySide6.QtCore import QPoint as Pt, QRectF, QSize, Qt as Q, Signal
 from PySide6.QtGui import QColor as C, QCursor, QFont, QFontMetricsF, QPainter as P, QPainterPath as PP, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import QApplication as App, QSizeGrip, QSizePolicy as SP, QVBoxLayout, QWidget
@@ -10,6 +10,17 @@ from app.window_tracker import detect_chrome_layout_mode
 _u, _AA, _TAA = ctypes.windll.user32, P.RenderHint.Antialiasing, P.RenderHint.TextAntialiasing
 _LB, _NB = Q.MouseButton.LeftButton, Q.MouseButton.NoButton
 _cl = lambda v, a, b: max(a, min(b, v))
+_OV_STRIP = re.compile(r"<think>[\s\S]*?</think>|<think>[\s\S]*$|<\|[^|]+\|>", re.I)
+_OV_BLOCK = re.compile(
+    r"^(?:\[[^\]]{1,40}\]$|(?:HTTP\s+\d{3}|Traceback|Error:|Exception:|timed out|ConnectionRefused|WinError))"
+    r"|(?:\[(?:錯|無API|內建|標題|名詞|前文|相關|本句|修正前句))",
+    re.I,
+)
+
+
+def _safe_sub(text: str) -> str:
+    t = _OV_STRIP.sub("", text or "").strip()
+    return "" if (not t or _OV_BLOCK.search(t)) else t
 
 
 class NineDotHandle(QWidget):
@@ -230,6 +241,10 @@ class OverlayWindow(QWidget):
             self._rnd()
 
     def update_caption(self, it) -> None:
+        it.jp = _safe_sub(it.jp)
+        it.zh = _safe_sub(it.zh)
+        if not it.jp and not it.zh:
+            return
         for i, x in enumerate(self._items):
             if x.id == it.id:
                 self._items[i] = it

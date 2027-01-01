@@ -194,7 +194,7 @@ class EmbeddedLLMServer:
                 "--port", str(self._port),
                 "-ngl", "99",
                 "-c", "2048",
-                "-np", "1",
+                "-np", "2",
                 "--flash-attn", "on",
                 "--no-webui",
             ]
