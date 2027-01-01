@@ -1,4 +1,4 @@
-# LiveJP Caption (`v3.4.1`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v3.4.2`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者觀看 **任意瀏覽器（Chrome / Edge / Firefox / Brave 等）與獨立影片播放器（VLC / PotPlayer / MPC / mpv 等）** 日文與英文直播、影片（VTuber 雜談、動畫、日劇、遊戲實況）打造的即時翻譯懸浮字幕桌面應用程式。
 
@@ -6,7 +6,10 @@
 
 ---
 
-## v3.4.1 主要特色
+## v3.4.2 主要特色
+* **徹底修復內建引擎死鎖逾時＋翻譯提速至 35ms 級**：
+  * 修復 `llama-server.exe` 在 Windows 下因 `stderr` 4 KB 匿名管線塞滿導致翻十幾句就永久 `timed out` 死鎖的嚴重 bug，改為非阻塞日誌檔案寫入。
+  * 修正 HTTP/1.1 Keep-Alive 串流收尾，實測連續 25 句內建翻譯零逾時、中位數延遲降至 **`35 ms`**。
 * **三層純字幕防火牆＋內建引擎穩定性強化**：
   * 翻譯逾時、網路異常、系統提示詞或 AI 自言自語**全面攔截**，僅顯示於設定面板頂部狀態列，確保懸浮字幕與歷史紀錄只會出現真正的語音原文與繁中譯文。
   * 內建 `llama-server` 升級為雙槽並行（`-np 2`）並放寬首包逾時至 `15 秒`，解決高負載下偶發逾時問題。
@@ -54,9 +57,9 @@
 
 | 下載檔案 | 適合對象 | 說明 |
 | :--- | :--- | :--- |
-| **`LiveJP_Caption-v3.4.1-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
-| **`LiveJP_Caption-v3.4.1-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
-| **`LiveJP_Caption-v3.4.1-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
+| **`LiveJP_Caption-v3.4.2-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
+| **`LiveJP_Caption-v3.4.2-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`LiveJP_Caption-v3.4.2-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
 
 > 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
 

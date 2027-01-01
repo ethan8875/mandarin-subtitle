@@ -33,8 +33,12 @@ class KeepAliveClient:
      else:c.timeout=t0;c.sock and c.sock.settimeout(t0)
      c.request(method,pt,pl,hd);rp=c.getresponse();c.sock and c.sock.settimeout(t1)
      if rp.status>=400:raise HTTPStatusError(rp.status,_D(rp.read()))
-     while not ic() and (rw:=rp.readline()):yd=1;yield _D(rw).rstrip("\r\n")
-     if ic():s._d(k)
+     done=False
+     try:
+      while not ic() and (rw:=rp.readline()):yd=1;yield _D(rw).rstrip("\r\n")
+      done=not ic()
+     finally:
+      if not done:s._d(k)
      return
     except (hc.HTTPException,OSError):
      s._d(k)
@@ -111,17 +115,17 @@ class OllamaTranslator:
     if dt:pl["think"]=False
    for _ in 0,1:
     try:
-     acc,le,fz="","",0
+     acc,le,fz,sd="","",0,0
      for ln in s._c.stream_lines("POST",u,pl,hd,to,ce):
-      if not ln or sse and ln[:5]!="data:":continue
-      if sse and (ds:=ln[5:].strip())=="[DONE]":break
+      if sd or not ln or sse and ln[:5]!="data:":continue
+      if sse and (ds:=ln[5:].strip())=="[DONE]":sd=1;continue
       d=jl(ds if sse else ln)
       if ch:=(d["choices"][0]["delta"] if sse else d.get("message",{})).get("content"):
        acc+=ch
        if op and not fz:
         fz="\n" in acc
         if (p:=s._parse_response(acc.split("\n",1)[0],0)[0]) and p!=le and REFINE_TAG not in p:le=p;op(p)
-      if not sse and d.get("done"):break
+      if not sse and d.get("done"):sd=1;continue
      break
     except HTTPStatusError as e:
      if not sse and e.status==400 and "think" in pl:pl.pop("think")

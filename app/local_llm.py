@@ -8,6 +8,7 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.request
@@ -146,6 +147,7 @@ class EmbeddedLLMServer:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
+        self._log_file = Path(tempfile.gettempdir()) / "livejp_llama_server.log"
         self._port: int = 18434
         self._url: str = ""
         atexit.register(self.stop)
@@ -198,19 +200,20 @@ class EmbeddedLLMServer:
                 "--flash-attn", "on",
                 "--no-webui",
             ]
-            self._proc = subprocess.Popen(
-                cmd,
-                cwd=str(LLAMA_DIR),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                creationflags=_CREATE_NO_WINDOW,
-            )
+            with open(self._log_file, "wb") as lf:
+                self._proc = subprocess.Popen(
+                    cmd,
+                    cwd=str(LLAMA_DIR),
+                    stdout=subprocess.DEVNULL,
+                    stderr=lf,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
             deadline = time.monotonic() + 60.0
             while time.monotonic() < deadline:
                 if self._proc.poll() is not None:
                     err = ""
                     try:
-                        err = self._proc.stderr.read().decode("utf-8", errors="replace")[-300:]
+                        err = self._log_file.read_text("utf-8", errors="replace")[-300:]
                     except Exception:
                         pass
                     self._proc = None
@@ -251,11 +254,6 @@ class EmbeddedLLMServer:
                         p.wait(timeout=2.0)
             except Exception:
                 pass
-            if p.stderr:
-                try:
-                    p.stderr.close()
-                except Exception:
-                    pass
 
     def stop(self) -> None:
         with self._lock:
