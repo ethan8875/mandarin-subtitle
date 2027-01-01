@@ -12,7 +12,7 @@ sys.path.insert(0, str(BASE_DIR))
 
 from app.config import AppConfig
 
-VERSION = "v3.4.0"
+VERSION = "v3.4.1"
 DIST_DIR = BASE_DIR / "dist"
 
 COMMON_FILES = [
