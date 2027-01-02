@@ -262,7 +262,7 @@ class OverlayWindow(QWidget):
         ls, jp_col, zh_col = [], "#E5E5E0", c.zh_color or "#FFFFFF"
         W_JP, W_ZH = QFont.Weight.DemiBold, QFont.Weight.Bold
         if not self._items:
-            ls.append(("LiveJP Caption 已就緒", p.jp_font_size, W_JP, jp_col, 0.92, 3.0, 0.3))
+            ls.append(("Stream Caption 已就緒", p.jp_font_size, W_JP, jp_col, 0.92, 3.0, 0.3))
             if m == "both":
                 ls.append((" ", p.zh_font_size, W_ZH, zh_col, 0.0, 4.0, 0.4))
         else:

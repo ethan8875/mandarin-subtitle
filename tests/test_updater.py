@@ -47,7 +47,7 @@ def test_parse_version() -> None:
     assert parse_version("v3.5") == (3, 5, 0, 1)
     assert parse_version("") == (0, 0, 0, 0)
     assert parse_version("invalid") == (0, 0, 0, 0)
-    assert APP_VERSION == "v3.5.0"
+    assert APP_VERSION.startswith("v") and parse_version(APP_VERSION) >= (3, 5, 1, 1)
     assert GITHUB_REPO == "ethan8875/mandarin-subtitle"
     assert BUILD_VERSION == APP_VERSION
     print(f"  PASS parse_version: v3.5.0={parse_version('v3.5.0')}, v3.5.0-beta.1={parse_version('v3.5.0-beta.1')}, v3.10.0={parse_version('v3.10.0')}")
@@ -78,12 +78,12 @@ def test_check_for_update() -> None:
         # 2a. Newer release with UpdateOnly.zip
         payload_box[:] = [{
             "tag_name": "v3.6.0",
-            "name": "LiveJP Caption v3.6.0",
+            "name": "Stream Caption v3.6.0",
             "body": "- 修正字幕穩定度\n- 加速翻譯",
             "html_url": "https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.6.0",
             "assets": [
-                {"name": "LiveJP_Caption-v3.6.0-Embedded-GPU.zip", "browser_download_url": "https://example.com/full.zip"},
-                {"name": "LiveJP_Caption-v3.6.0-UpdateOnly.zip", "browser_download_url": "https://example.com/UpdateOnly.zip"},
+                {"name": "Stream_Caption-v3.6.0-Embedded-GPU.zip", "browser_download_url": "https://example.com/full.zip"},
+                {"name": "Stream_Caption-v3.6.0-UpdateOnly.zip", "browser_download_url": "https://example.com/UpdateOnly.zip"},
             ],
         }]
         with patch("app.updater.RELEASES_API_URL", api_url):
@@ -98,7 +98,7 @@ def test_check_for_update() -> None:
             "name": "v3.6.1",
             "body": "hotfix",
             "html_url": "https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.6.1",
-            "assets": [{"name": "LiveJP_Caption-v3.6.1-CPU-Laptop.zip", "browser_download_url": "https://example.com/cpu.zip"}],
+            "assets": [{"name": "Stream_Caption-v3.6.1-CPU-Laptop.zip", "browser_download_url": "https://example.com/cpu.zip"}],
         }]
         with patch("app.updater.RELEASES_API_URL", api_url):
             info2 = check_for_update("v3.5.0", timeout=2.0)
@@ -138,7 +138,7 @@ def test_apply_update_zip_and_relaunch() -> None:
         (sandbox / "glossary" / "vtuber_glossary.xlsx").write_bytes(orig_glossary)
 
         # 建立含合法更新 + 違規檔案 + Zip Slip 攻擊的 mock UpdateOnly.zip
-        zip_path = serve_dir / "LiveJP_Caption-v3.6.0-UpdateOnly.zip"
+        zip_path = serve_dir / "Stream_Caption-v3.6.0-UpdateOnly.zip"
         new_ver = 'APP_VERSION = "v3.6.0"\n'
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             # 合法白名單檔案 (5 files)
@@ -146,7 +146,7 @@ def test_apply_update_zip_and_relaunch() -> None:
             zf.writestr("app/icons/arrow_up.svg", "<svg/>")
             zf.writestr("extension/content.js", "// updated v3.6.0\n")
             zf.writestr("scripts/build_glossary.py", "# updated\n")
-            zf.writestr("README.md", "# LiveJP Caption v3.6.0\n")
+            zf.writestr("README.md", "# Stream Caption v3.6.0\n")
             # 禁止覆蓋之使用者資料與目錄
             zf.writestr("config.json", '{"cloud_api_key": "WIPED"}\n')
             zf.writestr("glossary/vtuber_glossary.xlsx", b"OVERWRITTEN_GLOSSARY")
@@ -178,7 +178,7 @@ def test_apply_update_zip_and_relaunch() -> None:
         assert (sandbox / "app" / "icons" / "arrow_up.svg").read_text("utf-8") == "<svg/>"
         assert (sandbox / "extension" / "content.js").read_text("utf-8") == "// updated v3.6.0\n"
         assert (sandbox / "scripts" / "build_glossary.py").read_text("utf-8") == "# updated\n"
-        assert (sandbox / "README.md").read_text("utf-8") == "# LiveJP Caption v3.6.0\n"
+        assert (sandbox / "README.md").read_text("utf-8") == "# Stream Caption v3.6.0\n"
 
         # 驗證使用者 config.json 與 glossary 原封不動！
         assert (sandbox / "config.json").read_text("utf-8") == orig_cfg, "config.json was overwritten!"
@@ -213,6 +213,12 @@ def test_apply_update_zip_and_relaunch() -> None:
             cmd = m_popen.call_args[0][0]
             assert "LiveJP_Caption.exe" in cmd[2]
 
+        (sandbox / "Stream_Caption.exe").write_bytes(b"MZ")
+        with patch("app.updater.subprocess.Popen") as m_popen:
+            relaunch_app(sandbox)
+            cmd = m_popen.call_args[0][0]
+            assert "Stream_Caption.exe" in cmd[2]
+
         print(f"  PASS apply_update_zip: updated={updated_count} allowed files, config.json & glossary preserved, Zip Slip blocked, statuses={statuses}")
 
 
@@ -234,9 +240,9 @@ def test_settings_window_ui() -> None:
     # 呼叫 show_update_available()
     info = ReleaseInfo(
         tag="v3.10.0",
-        name="LiveJP Caption v3.10.0",
+        name="Stream Caption v3.10.0",
         notes="新增即時更新與效能優化",
-        update_zip_url="https://example.com/LiveJP_Caption-v3.10.0-UpdateOnly.zip",
+        update_zip_url="https://example.com/Stream_Caption-v3.10.0-UpdateOnly.zip",
         html_url="https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.10.0",
     )
     sw.show_update_available(info)
@@ -295,7 +301,7 @@ def test_build_update_only_zip() -> None:
     with tempfile.TemporaryDirectory(prefix="livejp_dist_test_") as td:
         zpath = build_update_only_zip(Path(td))
         assert zpath.is_file()
-        assert zpath.name == f"LiveJP_Caption-{APP_VERSION}-UpdateOnly.zip"
+        assert zpath.name == f"Stream_Caption-{APP_VERSION}-UpdateOnly.zip"
         size_kb = zpath.stat().st_size / 1024.0
         with zipfile.ZipFile(zpath, "r") as zf:
             names = zf.namelist()

@@ -1,4 +1,4 @@
-"""一鍵產出 LiveJP Caption 發行包（三完整版 + UpdateOnly 輕量更新包 + 可選 VTuber 補丁包，零個資、零 API Key）。"""
+"""一鍵產出 Stream Caption 發行包（三完整版 + UpdateOnly 輕量更新包 + 可選獨立 VTuber 補丁包，零個資、零 API Key）。"""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,7 @@ COMMON_FILES = [
     "README.md",
     "操作手冊.md",
     "LICENSE",
-    "LiveJP_Caption.exe",
+    "Stream_Caption.exe",
     "bin/chrome_audio.exe",
     "glossary/vtuber_glossary.xlsx",
     "scripts/build_glossary.py",
@@ -68,9 +68,9 @@ set "C=C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe"
 if exist "%C%" (
   if not exist bin mkdir bin
   if not exist bin\\chrome_audio.exe "%C%" /nologo /t:exe /out:bin\\chrome_audio.exe scripts\\chrome_audio.cs
-  if not exist LiveJP_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\\app_icon.ico /out:LiveJP_Caption.exe scripts\\launcher.cs
+  if not exist Stream_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\\app_icon.ico /out:Stream_Caption.exe scripts\\launcher.cs
 )
-echo Setup Complete! Run LiveJP_Caption.exe
+echo Setup Complete! Run Stream_Caption.exe
 pause & exit /b 0
 :E
 echo [ERR] Setup failed. & pause & exit /b 1
@@ -123,9 +123,9 @@ def _add_vtuber_patch(zf: zipfile.ZipFile, prefix: str = "") -> int:
 
 
 def build_update_only_zip(dist_dir: Path = DIST_DIR) -> Path:
-    """產出超輕量程式碼更新包 LiveJP_Caption-{VERSION}-UpdateOnly.zip（不含 config.json / glossary / bin / models）。"""
+    """產出超輕量程式碼更新包 Stream_Caption-{VERSION}-UpdateOnly.zip（不含 config.json / glossary / bin / models）。"""
     dist_dir.mkdir(parents=True, exist_ok=True)
-    out_zip = dist_dir / f"LiveJP_Caption-{VERSION}-UpdateOnly.zip"
+    out_zip = dist_dir / f"Stream_Caption-{VERSION}-UpdateOnly.zip"
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for rel in ("main.py", "README.md", "操作手冊.md", "requirements.txt"):
             p = BASE_DIR / rel
@@ -147,12 +147,19 @@ def build_update_only_zip(dist_dir: Path = DIST_DIR) -> Path:
 
 
 def build_patch_zip() -> Path | None:
-    """產出獨立外掛包 LiveJP_Caption-{VERSION}-VTuber-Patch.zip（解壓至主程式目錄即啟用）。"""
+    """產出獨立外掛包 Stream_Caption-VTuber-Patch-v{patch_ver}.zip（與主程式版本解耦，解壓至主程式目錄即啟用）。"""
     patch_dir = PATCHES_DIR / "vtuber_jp"
     if not (patch_dir / "vtuber_tw_lora.gguf").is_file():
         return None
+    patch_ver = "1.0.0"
+    meta_file = patch_dir / "patch.json"
+    if meta_file.is_file():
+        try:
+            patch_ver = str(json.loads(meta_file.read_text("utf-8")).get("version") or patch_ver).lstrip("vV")
+        except Exception:
+            pass
     DIST_DIR.mkdir(parents=True, exist_ok=True)
-    out_zip = DIST_DIR / f"LiveJP_Caption-{VERSION}-VTuber-Patch.zip"
+    out_zip = DIST_DIR / f"Stream_Caption-VTuber-Patch-v{patch_ver}.zip"
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         _add_vtuber_patch(zf, prefix="")
     return out_zip
@@ -162,7 +169,7 @@ def build_all(include_patch_in_embedded: bool = False, include_standalone_patch:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     specs = [
         (
-            f"LiveJP_Caption-{VERSION}-Embedded-GPU",
+            f"Stream_Caption-{VERSION}-Embedded-GPU",
             dict(
                 include_llama=True,
                 include_patch=include_patch_in_embedded,
@@ -176,7 +183,7 @@ def build_all(include_patch_in_embedded: bool = False, include_standalone_patch:
             ),
         ),
         (
-            f"LiveJP_Caption-{VERSION}-Ollama-Cloud",
+            f"Stream_Caption-{VERSION}-Ollama-Cloud",
             dict(
                 include_llama=False,
                 include_patch=False,
@@ -186,7 +193,7 @@ def build_all(include_patch_in_embedded: bool = False, include_standalone_patch:
             ),
         ),
         (
-            f"LiveJP_Caption-{VERSION}-CPU-Laptop",
+            f"Stream_Caption-{VERSION}-CPU-Laptop",
             dict(
                 include_llama=False,
                 include_patch=False,

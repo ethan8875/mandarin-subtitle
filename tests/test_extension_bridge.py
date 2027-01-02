@@ -28,7 +28,7 @@ def test_extension_files() -> None:
 
     mf = json.loads(mf_path.read_text("utf-8"))
     assert mf["manifest_version"] == 3
-    assert mf["name"] == "LiveJP Caption — 影片精準定位橋接"
+    assert mf["name"] == "Stream Caption — 影片精準定位橋接"
     assert mf["version"] == "1.0.0"
     assert mf["permissions"] == []
     assert mf["host_permissions"] == [f"http://127.0.0.1:{DEFAULT_PORT}/*"]

@@ -15,7 +15,7 @@ _ST,_LT,_NS=rc(r"<\|[^|]+\|>"),rc(r"<\|(ja|en|zh|ko|yue)\|>"),rc(r"<\|(BGM|nospe
 F,FF,M,P,C,A,sw=n.float32,n.fft,n.maximum,n.pad,n.concatenate,n.arange,n.lib.stride_tricks.sliding_window_view
 _MC,_MEL={},{}
 def _dl(u,d,on_status=None,label=""):
- tmp=Path(str(d)+".part");req=ureq.Request(u,headers={"User-Agent":"LiveJPCaption"})
+ tmp=Path(str(d)+".part");req=ureq.Request(u,headers={"User-Agent":"StreamCaption"})
  with ureq.urlopen(req,timeout=120) as r,open(tmp,"wb") as f:
   tot=int(r.headers.get("Content-Length") or 0);dn=0;lp=-1
   while ck:=r.read(262144):

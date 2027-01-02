@@ -1,7 +1,7 @@
 import ctypes,os,sys,threading,time
 
-SINGLE_INSTANCE_MUTEX_NAME="Local\\LiveJPCaption_SingleInstance_Mutex"
-SETTINGS_WINDOW_TITLE="LiveJP Caption — 控制與設定面板"
+SINGLE_INSTANCE_MUTEX_NAME="Local\\StreamCaption_SingleInstance_Mutex"
+SETTINGS_WINDOW_TITLE="Stream Caption — 控制與設定面板"
 
 def _acquire_single_instance_mutex():
   k,u=ctypes.windll.kernel32,ctypes.windll.user32
@@ -115,7 +115,7 @@ def main():
     if mh_ref[0]: ctypes.windll.kernel32.CloseHandle(mh_ref[0]); mh_ref[0]=None
     app.quit()
   br.update_done.connect(lambda:(relaunch_app(),quit_app()))
-  tr=Tray(ic,app); tr.setToolTip("LiveJP Caption"); mn=QMenu()
+  tr=Tray(ic,app); tr.setToolTip("Stream Caption"); mn=QMenu()
   for tx,fn in (("開啟設定面板",lambda:show(sw)),("顯示 / 隱藏字幕",t_vis),("暫停 / 繼續",t_pau),
                 ("鎖定 / 解鎖點擊穿透",t_lk),("字幕歷史紀錄",lambda:show(hw)),(None,None),("結束程式",quit_app)):
     if tx is None: mn.addSeparator()

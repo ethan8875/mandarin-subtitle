@@ -1,4 +1,4 @@
-"""LiveJP Caption 輕量級自動更新器（純 Python 標準庫，白名單安全覆蓋 + 自動重啟）。"""
+"""Stream Caption 輕量級自動更新器（純 Python 標準庫，白名單安全覆蓋 + 自動重啟）。"""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,7 @@ from typing import Callable
 from app.config import BASE_DIR
 from app.version import APP_VERSION, GITHUB_REPO, parse_version
 
-USER_AGENT = "LiveJPCaption"
+USER_AGENT = "StreamCaption"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 _ROOT_ALLOWED = frozenset({"main.py", "README.md", "操作手冊.md", "requirements.txt"})
@@ -173,7 +173,7 @@ def apply_update_zip(
     try:
         _emit("下載更新檔...")
         req = urllib.request.Request(zip_url, headers={"User-Agent": USER_AGENT})
-        with tempfile.NamedTemporaryFile(prefix="livejp_upd_", suffix=".zip", delete=False) as tf:
+        with tempfile.NamedTemporaryFile(prefix="stream_caption_upd_", suffix=".zip", delete=False) as tf:
             tmp_zip_path = Path(tf.name)
             with _urlopen(req, timeout=30.0) as resp:
                 while chunk := resp.read(65536):
@@ -215,9 +215,11 @@ def apply_update_zip(
 
 
 def relaunch_app(base_dir: Path = BASE_DIR) -> None:
-    """延遲 0.6s 等舊行程釋放單例 Mutex 後，以獨立無主控台行程重啟 LiveJP Caption。"""
+    """延遲 0.6s 等舊行程釋放單例 Mutex 後，以獨立無主控台行程重啟 Stream Caption。"""
     base = Path(base_dir).resolve()
-    exe = base / "LiveJP_Caption.exe"
+    exe = base / "Stream_Caption.exe"
+    if not exe.is_file():
+        exe = base / "LiveJP_Caption.exe"
     pyw = base / ".venv" / "Scripts" / "pythonw.exe"
     py_fallback = str(pyw) if pyw.is_file() else sys.executable
 

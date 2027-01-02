@@ -41,5 +41,21 @@
     "eval_token_acc_epoch2": 0.6124,
     "final_train_loss": 1.6281
   },
+  "corpus_tags": {
+    "agencies": {"Hololive JP": 4, "VSPO!": 3, "NIJISANJI": 3},
+    "categories": {"zatsudan": 3, "gaming": 5, "collab": 2},
+    "covered_tags": [
+      "female_voice", "male_voice", "mixed_gender", "high_pitch", "soft_voice",
+      "energetic_talk", "late_night_chill", "sc_reading", "interview_talk",
+      "fps", "valorant", "apex", "horror_game", "retro_mario", "boardgame",
+      "rp_vcr", "nintendo_pikmin", "duo_banter", "kansai_light"
+    ],
+    "missing_tags_for_v2": [
+      "kansai_heavy", "fast_tsukkomi_short", "multi_party_3plus",
+      "moba_lol", "minecraft_sandbox", "rpg_visual_novel",
+      "formal_announcement", "general_jp_mix"
+    ],
+    "index_file": "training_cache/CORPUS_INDEX.md"
+  },
   "created_at": "2027-01-02"
 }

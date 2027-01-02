@@ -90,7 +90,7 @@ class _EntryDelegate(QStyledItemDelegate):
 class HistoryWindow(QWidget):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("字幕歷史紀錄 — LiveJP Caption")
+        self.setWindowTitle("字幕歷史紀錄 — Stream Caption")
         self.resize(680, 520)
         self._r, self._by_id, self._dwm = [], {}, False
         self.setStyleSheet(f"""
@@ -196,7 +196,7 @@ class HistoryWindow(QWidget):
         return QFileDialog.getSaveFileName(self, t, str(Path.home() / "Desktop" / fn), flt)[0]
 
     def _txt(self) -> None:
-        if p := self._sv("匯出字幕紀錄", "livejp_captions.txt", "Text Files (*.txt)"):
+        if p := self._sv("匯出字幕紀錄", "stream_captions.txt", "Text Files (*.txt)"):
             Path(p).write_text(
                 "\n".join(x for r in self._r for x in ([f"[{r.timestamp}] {r.jp}"] + ([f"  {r.zh}"] if r.zh else []))),
                 "utf-8",
@@ -208,7 +208,7 @@ class HistoryWindow(QWidget):
         return f"{t // 3600:02d}:{(t // 60) % 60:02d}:{t % 60:02d},{int(round((s % 1) * 1000)):03d}"
 
     def _srt(self) -> None:
-        if not (p := self._sv("匯出 SRT 字幕檔", "livejp_captions.srt", "SubRip Subtitle (*.srt)")):
+        if not (p := self._sv("匯出 SRT 字幕檔", "stream_captions.srt", "SubRip Subtitle (*.srt)")):
             return
         base, sc = None, []
         for x in self._r:

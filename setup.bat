@@ -16,9 +16,9 @@ set "C=C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if exist "%C%" (
   if not exist bin mkdir bin
   if not exist bin\chrome_audio.exe "%C%" /nologo /t:exe /out:bin\chrome_audio.exe scripts\chrome_audio.cs
-  if not exist LiveJP_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\app_icon.ico /out:LiveJP_Caption.exe scripts\launcher.cs
+  if not exist Stream_Caption.exe "%C%" /nologo /t:winexe /r:System.Windows.Forms.dll /win32icon:scripts\app_icon.ico /out:Stream_Caption.exe scripts\launcher.cs
 )
-echo Setup Complete! Run LiveJP_Caption.exe
+echo Setup Complete! Run Stream_Caption.exe
 pause & exit /b 0
 :E
 echo [ERR] Setup failed. & pause & exit /b 1

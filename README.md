@@ -1,4 +1,4 @@
-# LiveJP Caption (`v3.5.0`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
+# Stream Caption (`v3.5.1`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者觀看 **任意瀏覽器（Chrome / Edge / Firefox / Brave 等）與獨立影片播放器（VLC / PotPlayer / MPC / mpv 等）** 日文與英文直播、影片（VTuber 雜談、動畫、日劇、遊戲實況）打造的即時翻譯懸浮字幕桌面應用程式。
 
@@ -6,7 +6,9 @@
 
 ---
 
-## v3.5.0 主要特色
+## v3.5.1 主要特色
+* **正式更名為 `Stream Caption` ＋ 補丁獨立發佈**：
+  * 專案更名為 **Stream Caption**（啟動檔為 `Stream_Caption.exe`，老用戶透過自動更新器可無痛相容重啟）；大型選配語言補丁（`VTuber-Patch`）獨立於專屬 Release Tag（[`patch-vtuber-jp-v1`](https://github.com/ethan8875/mandarin-subtitle/releases/tag/patch-vtuber-jp-v1)），主程式改版不再重複上傳補丁。
 * **獨立外掛式「VTuber 日文口語補丁」(`patches/vtuber_jp/`)**：
   * 不動原本的 `Qwen3-4B` 基礎模型，透過 10 場跨三箱公開直播（Hololive / VSPO / 彩虹社）蒸餾訓練出僅 **`63 MB`** 的 LoRA 補丁；200 句未見過考卷 `eval_loss` 自 `3.72 → 1.69`、實機 40 句盲測 Bigram F1 提升 **`+19.1%`**、簡體外洩歸零、日文人名精準保留，並可於設定面板一鍵熱開關。
 * **免費免上架瀏覽器擴充 `extension/`（1px 貼底鎖定 ＋ 切無影片分頁秒隱藏）**：
@@ -65,11 +67,12 @@
 
 | 下載檔案 | 適合對象 | `.zip` 下載大小 | 跑完 `setup.bat` | **載完日文模型後總佔用** | 說明 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`LiveJP_Caption-v3.5.0-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | `22.4 MB` | 約 `1.25 GB` | **約 `5.2 GB`**<br>（含英文台約 `6.6 GB`） | 內含 `llama-server` Vulkan 引擎，免裝 Ollama，全離線免費。 |
-| **`LiveJP_Caption-v3.5.0-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | `0.13 MB` | 約 `1.19 GB` | **約 `2.7 GB`**<br>（含英文台約 `4.15 GB`） | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
-| **`LiveJP_Caption-v3.5.0-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
-| **`LiveJP_Caption-v3.5.0-VTuber-Patch.zip`**（選配） | 想強化日文 VTuber 口語者 | `48.3 MB` | — | `+63 MB` | 解壓放入專案根目錄即可於設定面板一鍵開啟 VTuber 口語補丁。 |
-| **`LiveJP_Caption-v3.5.0-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
+| **`Stream_Caption-v3.5.1-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | `22.4 MB` | 約 `1.25 GB` | **約 `5.2 GB`**<br>（含英文台約 `6.6 GB`） | 內含 `llama-server` Vulkan 引擎，免裝 Ollama，全離線免費。 |
+| **`Stream_Caption-v3.5.1-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | `0.13 MB` | 約 `1.19 GB` | **約 `2.7 GB`**<br>（含英文台約 `4.15 GB`） | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`Stream_Caption-v3.5.1-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
+| **`Stream_Caption-v3.5.1-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
+
+> **選配外掛補丁（獨立發佈，不隨主程式重傳）**：想強化日文 VTuber 口語翻譯者，可至 **[`patch-vtuber-jp-v1` 獨立補丁頁](https://github.com/ethan8875/mandarin-subtitle/releases/tag/patch-vtuber-jp-v1)** 下載 `Stream_Caption-VTuber-Patch-v1.0.0.zip`（`48.3 MB`，解壓 `+63 MB` 放入專案根目錄即可於設定面板一鍵開啟）。
 
 > 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
 
@@ -77,7 +80,7 @@
 解壓縮後，雙擊資料夾內的 **`setup.bat`**（需預先安裝 Python 3.11 或 3.12），腳本會自動建立 `.venv` 虛擬環境、安裝所需套件並準備執行檔。
 
 ### 3. 啟動程式
-安裝完成後，直接雙擊 **`LiveJP_Caption.exe`** 即可使用！
+安裝完成後，直接雙擊 **`Stream_Caption.exe`** 即可使用！
 - 選擇 **內建本機** 時**不需另外安裝或啟動 Ollama**；第一次按下「啟動字幕」會自動下載 `Qwen3-4B` 與語音模型，頂部狀態列會即時顯示**下載進度百分比（`%`）與 MB 數**，下載完畢後即 100% 離線運行。
 
 ---

@@ -1,9 +1,9 @@
-"""LiveJP Caption 版本常數與 SemVer 比較工具。"""
+"""Stream Caption 版本常數與 SemVer 比較工具。"""
 from __future__ import annotations
 
 import re
 
-APP_VERSION = "v3.5.0"
+APP_VERSION = "v3.5.1"
 GITHUB_REPO = "ethan8875/mandarin-subtitle"
 
 _VER_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")

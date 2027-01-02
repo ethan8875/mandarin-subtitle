@@ -59,7 +59,7 @@ class SettingsWindow(QWidget):
         super().__init__()
         self.config, self._ld, self._b, self._ps, self._dwm, self._ext_connected = cfg, True, [], [], False, None
         self._update_info = None
-        self.setWindowTitle("LiveJP Caption — 控制與設定面板")
+        self.setWindowTitle("Stream Caption — 控制與設定面板")
         self.setMinimumSize(540, 560)
         self.resize(580, 748)
 

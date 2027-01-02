@@ -91,7 +91,7 @@ def ensure_llama_server(on_status=None) -> Path:
         return LLAMA_SERVER_EXE
     if on_status:
         on_status("下載內建翻譯引擎 (llama.cpp Vulkan)...")
-    req = urllib.request.Request(_GITHUB_RELEASES_API, headers={"User-Agent": "LiveJPCaption"})
+    req = urllib.request.Request(_GITHUB_RELEASES_API, headers={"User-Agent": "StreamCaption"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         rels = json.loads(resp.read().decode("utf-8"))
     url = None
@@ -107,7 +107,7 @@ def ensure_llama_server(on_status=None) -> Path:
     LLAMA_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = LLAMA_DIR / "_llama_vulkan.zip"
     try:
-        req2 = urllib.request.Request(url, headers={"User-Agent": "LiveJPCaption"})
+        req2 = urllib.request.Request(url, headers={"User-Agent": "StreamCaption"})
         with urllib.request.urlopen(req2, timeout=120) as r, open(zip_path, "wb") as f:
             total = int(r.headers.get("Content-Length") or 0)
             done, last_pct = 0, -1
@@ -142,7 +142,7 @@ def ensure_embedded_model(on_status=None) -> Path:
         return EMBEDDED_MODEL_PATH
     EMBEDDED_MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = EMBEDDED_MODEL_PATH.with_suffix(".gguf.part")
-    req = urllib.request.Request(EMBEDDED_MODEL_URL, headers={"User-Agent": "LiveJPCaption"})
+    req = urllib.request.Request(EMBEDDED_MODEL_URL, headers={"User-Agent": "StreamCaption"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         done, last_pct = 0, -1
@@ -164,7 +164,7 @@ class EmbeddedLLMServer:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
-        self._log_file = Path(tempfile.gettempdir()) / "livejp_llama_server.log"
+        self._log_file = Path(tempfile.gettempdir()) / "stream_caption_llama_server.log"
         self._port: int = 18434
         self._url: str = ""
         self._active_lora: str = ""
