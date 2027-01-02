@@ -48,6 +48,19 @@ def list_ollama_models(base_url=_DU,timeout=1.):
  try:return [m["name"] for m in jl("".join(c.stream_lines("GET",base_url.rstrip("/")+"/api/tags",timeout=(timeout,timeout)))).get("models",[]) if "name" in m]
  except Exception:return []
  finally:c._d(next(iter(c._c),None))
+def _strip_outer_quotes(t):
+ while len(t)>=2:
+  for lo,hi in (("「","」"),("『","』"),("“","”")):
+   if t[0]==lo and t[-1]==hi:
+    d,ok=0,True
+    for ch in t[:-1]:
+     d+=(ch==lo)-(ch==hi)
+     if d<=0:ok=False;break
+    if ok and d==1:t=t[1:-1].strip();break
+  else:
+   if t[0]==t[-1] and t[0] in "\"'" and t.count(t[0])==2:t=t[1:-1].strip();continue
+   break
+ return t
 class OllamaTranslator:
  auto_title_hint,glossary_enabled="",True
  def __init__(s,backend="embedded",base_url=_DU,model="qwen3:4b-instruct-2507-q4_K_M",
@@ -77,7 +90,7 @@ class OllamaTranslator:
   def cl(t):
    t=_NOTE.sub("",t).strip()
    if _META.search(t):ps=_META.split(t);t=ps[-1].strip() or ps[0].strip()
-   t=_PFX.sub("",t).strip(" /\\「」\"'").lstrip("：:").strip()
+   t=_strip_outer_quotes(_PFX.sub("",t).strip(" /\\").lstrip("：:").strip()).strip(" /\\").strip()
    return "" if (not t or _BAD_SUB.search(t)) else t
   ls=[*filter(None,map(str.strip,_RT.sub("",raw).split("<think>",1)[0].splitlines()))]
   if not ls:return "",None

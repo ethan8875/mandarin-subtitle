@@ -164,19 +164,25 @@ class ToggleSwitch(QAbstractButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         t = self._knob
-        off_c, on_c = QColor(BG_HOVER), QColor(ACCENT)
-        tr_c = QColor(
-            int(off_c.red() + (on_c.red() - off_c.red()) * t),
-            int(off_c.green() + (on_c.green() - off_c.green()) * t),
-            int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
-        )
+        en = self.isEnabled()
+        if en:
+            off_c, on_c = QColor(BG_HOVER), QColor(ACCENT)
+            tr_c = QColor(
+                int(off_c.red() + (on_c.red() - off_c.red()) * t),
+                int(off_c.green() + (on_c.green() - off_c.green()) * t),
+                int(off_c.blue() + (on_c.blue() - off_c.blue()) * t),
+            )
+            bd_c = QColor(ACCENT_HOV if t > 0.5 else BD_CTRL)
+            kb_c = QColor(TXT_ON_ACC if t > 0.5 else TXT_SEC)
+        else:
+            tr_c, bd_c, kb_c = QColor(BG_CTRL), QColor(BD_HAIR), QColor(TXT_DIS)
         p.setBrush(tr_c)
-        p.setPen(QPen(QColor(ACCENT_HOV if t > 0.5 else BD_CTRL), 1.0))
+        p.setPen(QPen(bd_c, 1.0))
         p.drawRoundedRect(QRectF(0.5, 1.5, 39, 19), 9.5, 9.5)
         d = 13.0 + 1.2 * t
         x = 4.0 + t * (36.0 - d - 4.0)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(TXT_ON_ACC if t > 0.5 else TXT_SEC))
+        p.setBrush(kb_c)
         p.drawEllipse(QRectF(x, (22.0 - d) / 2.0, d, d))
 
 
@@ -285,12 +291,14 @@ class SettingCard(QFrame):
         lb.setObjectName("rowTitle")
         lb.setMinimumWidth(0)
         tl.addWidget(lb)
+        sb = None
         if subtitle:
             sb = QLabel(subtitle)
             sb.setObjectName("rowSub")
             sb.setWordWrap(True)
             sb.setMinimumWidth(0)
             tl.addWidget(sb)
+        row.subtitle_label = sb
         hl.addLayout(tl, 1)
         hl.addWidget(control, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self._lay.addWidget(row)
@@ -316,7 +324,7 @@ class _RowWidget(QWidget):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def mousePressEvent(self, e) -> None:
-        if self._toggle is not None and e.button() == Qt.MouseButton.LeftButton:
+        if self._toggle is not None and self._toggle.isEnabled() and e.button() == Qt.MouseButton.LeftButton:
             self._toggle.toggle()
             e.accept()
             return

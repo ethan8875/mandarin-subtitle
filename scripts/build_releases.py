@@ -1,6 +1,7 @@
-"""一鍵產出 LiveJP Caption v3.3.0 三版本乾淨發行包（零個資、零 API Key）。"""
+"""一鍵產出 LiveJP Caption 發行包（三完整版 + UpdateOnly 輕量更新包 + 可選 VTuber 補丁包，零個資、零 API Key）。"""
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 import sys
@@ -11,8 +12,9 @@ BASE_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE_DIR))
 
 from app.config import AppConfig
+from app.local_llm import PATCHES_DIR, _UNUSED_LLAMA_DLLS
+from app.version import APP_VERSION as VERSION
 
-VERSION = "v3.4.2"
 DIST_DIR = BASE_DIR / "dist"
 
 COMMON_FILES = [
@@ -27,6 +29,9 @@ COMMON_FILES = [
     "scripts/chrome_audio.cs",
     "scripts/launcher.cs",
     "scripts/app_icon.ico",
+    "extension/manifest.json",
+    "extension/content.js",
+    "extension/安裝說明.txt",
 ]
 
 CPU_REQUIREMENTS = "\n".join([
@@ -104,22 +109,77 @@ def _add_common(zf: zipfile.ZipFile, root_name: str) -> None:
         zf.write(p, f"{root_name}/app/icons/{p.name}")
 
 
-def build_all() -> list[Path]:
+def _add_vtuber_patch(zf: zipfile.ZipFile, prefix: str = "") -> int:
+    patch_dir = PATCHES_DIR / "vtuber_jp"
+    count = 0
+    if not patch_dir.is_dir():
+        return 0
+    for f in sorted(patch_dir.iterdir()):
+        if f.is_file() and f.name in ("vtuber_tw_lora.gguf", "patch.json"):
+            arc = f"{prefix}patches/vtuber_jp/{f.name}" if prefix else f"patches/vtuber_jp/{f.name}"
+            zf.write(f, arc)
+            count += 1
+    return count
+
+
+def build_update_only_zip(dist_dir: Path = DIST_DIR) -> Path:
+    """產出超輕量程式碼更新包 LiveJP_Caption-{VERSION}-UpdateOnly.zip（不含 config.json / glossary / bin / models）。"""
+    dist_dir.mkdir(parents=True, exist_ok=True)
+    out_zip = dist_dir / f"LiveJP_Caption-{VERSION}-UpdateOnly.zip"
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for rel in ("main.py", "README.md", "操作手冊.md", "requirements.txt"):
+            p = BASE_DIR / rel
+            if p.is_file():
+                zf.write(p, rel)
+        for p in sorted((BASE_DIR / "app").glob("*.py")):
+            zf.write(p, f"app/{p.name}")
+        for p in sorted((BASE_DIR / "app" / "icons").glob("*.svg")):
+            zf.write(p, f"app/icons/{p.name}")
+        ext_dir = BASE_DIR / "extension"
+        if ext_dir.is_dir():
+            for p in sorted(ext_dir.rglob("*")):
+                if p.is_file() and not any(part.startswith(".") for part in p.relative_to(ext_dir).parts):
+                    zf.write(p, p.relative_to(BASE_DIR).as_posix())
+        for ext in ("*.py", "*.cs"):
+            for p in sorted((BASE_DIR / "scripts").glob(ext)):
+                zf.write(p, f"scripts/{p.name}")
+    return out_zip
+
+
+def build_patch_zip() -> Path | None:
+    """產出獨立外掛包 LiveJP_Caption-{VERSION}-VTuber-Patch.zip（解壓至主程式目錄即啟用）。"""
+    patch_dir = PATCHES_DIR / "vtuber_jp"
+    if not (patch_dir / "vtuber_tw_lora.gguf").is_file():
+        return None
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    out_zip = DIST_DIR / f"LiveJP_Caption-{VERSION}-VTuber-Patch.zip"
+    with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        _add_vtuber_patch(zf, prefix="")
+    return out_zip
+
+
+def build_all(include_patch_in_embedded: bool = False, include_standalone_patch: bool = False) -> list[Path]:
     DIST_DIR.mkdir(parents=True, exist_ok=True)
     specs = [
         (
             f"LiveJP_Caption-{VERSION}-Embedded-GPU",
             dict(
                 include_llama=True,
+                include_patch=include_patch_in_embedded,
                 req_text=(BASE_DIR / "requirements.txt").read_text("utf-8"),
                 setup_text=_make_setup_bat(cuda=True, embedded_llm=True),
-                cfg_text=_clean_config_json(translator_backend="embedded", whisper_model="auto"),
+                cfg_text=_clean_config_json(
+                    translator_backend="embedded",
+                    whisper_model="auto",
+                    vtuber_lora_enabled=True,
+                ),
             ),
         ),
         (
             f"LiveJP_Caption-{VERSION}-Ollama-Cloud",
             dict(
                 include_llama=False,
+                include_patch=False,
                 req_text=(BASE_DIR / "requirements.txt").read_text("utf-8"),
                 setup_text=_make_setup_bat(cuda=True, embedded_llm=False),
                 cfg_text=_clean_config_json(translator_backend="ollama", whisper_model="auto"),
@@ -129,6 +189,7 @@ def build_all() -> list[Path]:
             f"LiveJP_Caption-{VERSION}-CPU-Laptop",
             dict(
                 include_llama=False,
+                include_patch=False,
                 req_text=CPU_REQUIREMENTS,
                 setup_text=_make_setup_bat(cuda=False, embedded_llm=False),
                 cfg_text=_clean_config_json(
@@ -154,20 +215,49 @@ def build_all() -> list[Path]:
                 if not (llama_dir / "llama-server.exe").is_file():
                     raise FileNotFoundError("找不到 bin/llama/llama-server.exe")
                 for f in sorted(llama_dir.iterdir()):
-                    if f.is_file() and (f.name == "llama-server.exe" or f.suffix.lower() == ".dll"):
+                    low = f.name.lower()
+                    if f.is_file() and (f.name == "llama-server.exe" or (low.endswith(".dll") and low not in _UNUSED_LLAMA_DLLS)):
                         zf.write(f, f"{name}/bin/llama/{f.name}")
+            if opt["include_patch"]:
+                _add_vtuber_patch(zf, prefix=f"{name}/")
         outputs.append(out_zip)
+    outputs.append(build_update_only_zip(DIST_DIR))
+    if include_standalone_patch:
+        pz = build_patch_zip()
+        if pz is not None:
+            outputs.append(pz)
     return outputs
 
 
 if __name__ == "__main__":
-    zips = build_all()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--with-patch-in-embedded", action="store_true", help="將 patches/vtuber_jp/ 一併打包進 Embedded-GPU.zip")
+    ap.add_argument("--with-patch-zip", action="store_true", help="額外產出獨立 VTuber-Patch.zip")
+    ap.add_argument("--update-only", action="store_true", help="僅產出 UpdateOnly.zip 輕量更新包")
+    args = ap.parse_args()
+    if args.update_only:
+        zips = [build_update_only_zip(DIST_DIR)]
+    else:
+        zips = build_all(
+            include_patch_in_embedded=args.with_patch_in_embedded,
+            include_standalone_patch=args.with_patch_zip,
+        )
     for z in zips:
-        mb = z.stat().st_size / (1024 * 1024)
+        size_bytes = z.stat().st_size
+        mb = size_bytes / (1024 * 1024)
         with zipfile.ZipFile(z) as zf:
             names = zf.namelist()
-            bad = [n for n in names if any(b in n for b in ("PROGRESS.md", "tasks/", "研發歷程", ".venv/", "models/"))]
+            bad = [n for n in names if any(b in n for b in ("PROGRESS.md", "tasks/", "研發歷程", ".venv/", "models/", "training_cache/"))]
             assert not bad, f"Leaked private files in {z.name}: {bad}"
-            cfg = json.loads(zf.read(f"{z.stem}/config.json").decode("utf-8"))
-            assert cfg.get("cloud_api_key", "") == "", f"Non-empty API key in {z.name}!"
-        print(f"BUILT: {z.name} ({mb:.2f} MB, {len(names)} files, backend={cfg['translator_backend']}, asr={cfg['whisper_model']})")
+            cfg_name = f"{z.stem}/config.json"
+            if "UpdateOnly" in z.name:
+                forbidden = [n for n in names if n == "config.json" or n.startswith(("glossary/", "bin/", "patches/", "models/", ".venv/"))]
+                assert not forbidden, f"Forbidden files in {z.name}: {forbidden}"
+                extra = f", update-only ({size_bytes / 1024:.1f} KB)"
+            elif cfg_name in names:
+                cfg = json.loads(zf.read(cfg_name).decode("utf-8"))
+                assert cfg.get("cloud_api_key", "") == "", f"Non-empty API key in {z.name}!"
+                extra = f", backend={cfg['translator_backend']}, asr={cfg['whisper_model']}, lora={cfg.get('vtuber_lora_enabled')}"
+            else:
+                extra = ", standalone patch"
+        print(f"BUILT: {z.name} ({mb:.2f} MB, {len(names)} files{extra})")

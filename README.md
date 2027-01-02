@@ -1,4 +1,4 @@
-# LiveJP Caption (`v3.4.2`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
+# LiveJP Caption (`v3.5.0`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者觀看 **任意瀏覽器（Chrome / Edge / Firefox / Brave 等）與獨立影片播放器（VLC / PotPlayer / MPC / mpv 等）** 日文與英文直播、影片（VTuber 雜談、動畫、日劇、遊戲實況）打造的即時翻譯懸浮字幕桌面應用程式。
 
@@ -6,7 +6,15 @@
 
 ---
 
-## v3.4.2 主要特色
+## v3.5.0 主要特色
+* **獨立外掛式「VTuber 日文口語補丁」(`patches/vtuber_jp/`)**：
+  * 不動原本的 `Qwen3-4B` 基礎模型，透過 10 場跨三箱公開直播（Hololive / VSPO / 彩虹社）蒸餾訓練出僅 **`63 MB`** 的 LoRA 補丁；200 句未見過考卷 `eval_loss` 自 `3.72 → 1.69`、實機 40 句盲測 Bigram F1 提升 **`+19.1%`**、簡體外洩歸零、日文人名精準保留，並可於設定面板一鍵熱開關。
+* **免費免上架瀏覽器擴充 `extension/`（1px 貼底鎖定 ＋ 切無影片分頁秒隱藏）**：
+  * 僅限 YouTube 與 Twitch（零敏感權限、不截圖、不存取其他網站），自動以 1px DOM 座標貼齊影片最下緣並鎖定底邊錨點（長句換行 **0px 跳動**）；未安裝擴充時自動鎖灰並退回穩定的手動拖曳模式。
+  * 新增「切離無影片分頁自動隱藏」開關：切到 YouTube 首頁／推薦頁／無影片分頁時 200ms 內立即隱藏清空（關閉開關則切換分頁仍持續顯示）。
+* **內建 3 秒一鍵自動更新器（`UpdateOnly.zip` 僅 `100 KB`）**：
+  * 啟動背景自動檢查 GitHub 最新版，老用戶在底部點一下按鈕即可只下載 ~100 KB 程式碼更新檔安全覆蓋（**絕對保留 `config.json`、自訂詞庫、模型與 `.venv`**）並自動重啟。
+* **專案安全瘦身**：移除 7 個非 server 用 `llama.cpp` DLL 與冗餘快取，實測全功能零減損。
 * **徹底修復內建引擎死鎖逾時＋翻譯提速至 35ms 級**：
   * 修復 `llama-server.exe` 在 Windows 下因 `stderr` 4 KB 匿名管線塞滿導致翻十幾句就永久 `timed out` 死鎖的嚴重 bug，改為非阻塞日誌檔案寫入。
   * 修正 HTTP/1.1 Keep-Alive 串流收尾，實測連續 25 句內建翻譯零逾時、中位數延遲降至 **`35 ms`**。
@@ -52,14 +60,16 @@
 
 ## 快速安裝與啟動
 
-### 1. 依電腦規格下載對應版本
+### 1. 依電腦規格下載對應版本（含下載與完整空間佔用參考）
 前往 **[Releases 最新版本頁面](https://github.com/ethan8875/mandarin-subtitle/releases/latest)**，依你的電腦挑 **1 個** `.zip` 下載並解壓縮：
 
-| 下載檔案 | 適合對象 | 說明 |
-| :--- | :--- | :--- |
-| **`LiveJP_Caption-v3.4.2-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | 內含 `llama-server` Vulkan 引擎，解壓安裝後直接離線翻譯，免裝 Ollama。 |
-| **`LiveJP_Caption-v3.4.2-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
-| **`LiveJP_Caption-v3.4.2-CPU-Laptop.zip`** | **沒有 NVIDIA 獨顯**的筆電／文書機 | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice-Small` ＋ 雲端 API，最省空間。 |
+| 下載檔案 | 適合對象 | `.zip` 下載大小 | 跑完 `setup.bat` | **載完日文模型後總佔用** | 說明 |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`LiveJP_Caption-v3.5.0-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | `22.4 MB` | 約 `1.25 GB` | **約 `5.2 GB`**<br>（含英文台約 `6.6 GB`） | 內含 `llama-server` Vulkan 引擎，免裝 Ollama，全離線免費。 |
+| **`LiveJP_Caption-v3.5.0-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | `0.13 MB` | 約 `1.19 GB` | **約 `2.7 GB`**<br>（含英文台約 `4.15 GB`） | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`LiveJP_Caption-v3.5.0-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
+| **`LiveJP_Caption-v3.5.0-VTuber-Patch.zip`**（選配） | 想強化日文 VTuber 口語者 | `48.3 MB` | — | `+63 MB` | 解壓放入專案根目錄即可於設定面板一鍵開啟 VTuber 口語補丁。 |
+| **`LiveJP_Caption-v3.5.0-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
 
 > 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
 

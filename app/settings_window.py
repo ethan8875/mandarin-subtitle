@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import webbrowser
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
 
 from app.audio_capture import list_loopback_devices as ldev
 from app.config import BASE_DIR
-from app.local_llm import is_embedded_ready
+from app.local_llm import is_embedded_ready, is_vtuber_patch_available
 from app.theme import (
     ACCENT, ACCENT_HOV, ACCENT_PRS, BD_CTRL, BD_HAIR, BD_HOVER, BG_CANVAS, BG_CARD,
     BG_CTRL, BG_DEEP, BG_HOVER, BG_PRESS, FONT_MONO, FONT_UI, LIVE_BG, LIVE_TXT, PAUSE_BG, PAUSE_TXT, STOP_BG, STOP_HOV,
@@ -19,6 +20,7 @@ from app.theme import (
     SegmentedControl, SettingCard, StatusDot, ToggleSwitch, apply_win11_chrome, svg_icon,
 )
 from app.translator import list_ollama_models as lol
+from app.version import APP_VERSION
 from app.window_tracker import clean_stream_title as clean_win_title, list_active_video_windows as lwin
 
 _LP = re.compile(r"\s*\[Loopback\]\s*", re.I)
@@ -51,13 +53,15 @@ class SettingsWindow(QWidget):
     config_updated = Signal()
     open_history_requested = Signal()
     toggle_overlay_requested = Signal()
+    update_requested = Signal(object)
 
     def __init__(self, cfg) -> None:
         super().__init__()
-        self.config, self._ld, self._b, self._ps, self._dwm = cfg, True, [], [], False
+        self.config, self._ld, self._b, self._ps, self._dwm, self._ext_connected = cfg, True, [], [], False, None
+        self._update_info = None
         self.setWindowTitle("LiveJP Caption — 控制與設定面板")
         self.setMinimumSize(540, 560)
-        self.resize(580, 712)
+        self.resize(580, 748)
 
         up = (BASE_DIR / "app/icons/arrow_up.svg").as_posix()
         dn = (BASE_DIR / "app/icons/arrow_down.svg").as_posix()
@@ -119,6 +123,15 @@ class SettingsWindow(QWidget):
             QPushButton#danger {{ background:{STOP_BG}; color:{TXT_ON_ACC}; border:1px solid {STOP_HOV}; font-weight:600; }}
             QPushButton#danger:hover {{ background:{STOP_HOV}; }}
             QPushButton#iconBtn {{ padding:6px 8px; }}
+            QPushButton#extBtn {{ padding:3px 9px; font-size:11px; border-radius:6px; }}
+            QLabel#verLbl {{ color:{TXT_MUTED}; font-family:{FONT_MONO}; font-size:11px; }}
+            QPushButton#updBtn {{
+                background:{ACCENT}; color:{TXT_ON_ACC}; border:1px solid {ACCENT_HOV};
+                border-radius:11px; padding:2px 9px; font-size:11px; font-weight:600;
+            }}
+            QPushButton#updBtn:hover {{ background:{ACCENT_HOV}; border-color:{PAUSE_TXT}; }}
+            QPushButton#updBtn:pressed {{ background:{ACCENT_PRS}; }}
+            QPushButton#updBtn:disabled {{ background:{PAUSE_BG}; color:{PAUSE_TXT}; border-color:{BD_CTRL}; }}
         """)
 
         root = QVBoxLayout(self)
@@ -208,12 +221,12 @@ class SettingsWindow(QWidget):
         ft = QFrame()
         ft.setObjectName("footer")
         fl = QHBoxLayout(ft)
-        fl.setContentsMargins(20, 9, 20, 9)
-        fl.setSpacing(14)
+        fl.setContentsMargins(16, 9, 16, 9)
+        fl.setSpacing(10)
         c = self.config
         for key, lbl in ((c.hotkey_toggle_pause, "暫停/繼續"), (c.hotkey_toggle_hide, "顯隱字幕"), (c.hotkey_toggle_lock, "點擊穿透")):
             item = QHBoxLayout()
-            item.setSpacing(6)
+            item.setSpacing(4)
             kb = QLabel(key)
             kb.setObjectName("kbd")
             tx = QLabel(lbl)
@@ -222,6 +235,19 @@ class SettingsWindow(QWidget):
             item.addWidget(tx)
             fl.addLayout(item)
         fl.addStretch()
+
+        self._lbl_ver = QLabel(APP_VERSION)
+        self._lbl_ver.setObjectName("verLbl")
+        fl.addWidget(self._lbl_ver)
+
+        self._btn_upd = QPushButton()
+        self._btn_upd.setObjectName("updBtn")
+        self._btn_upd.setFixedHeight(22)
+        self._btn_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_upd.setVisible(False)
+        self._btn_upd.clicked.connect(self._on_update_clicked)
+        fl.addWidget(self._btn_upd)
+        self._footer = ft
         return ft
 
     def _wrap_scroll(self, inner: QWidget) -> QScrollArea:
@@ -300,6 +326,22 @@ class SettingsWindow(QWidget):
         self._emb_badge.setObjectName("embOk" if (has_exe and has_mod) else "embDl")
         self._row_emb = c2.add_row("內建翻譯模型", self._emb_badge, "免裝 Ollama，自動啟動並以 Vulkan GPU 加速")
 
+        has_patch = is_vtuber_patch_available()
+        self._sw_lora = ToggleSwitch(c.vtuber_lora_enabled and has_patch)
+        self._sw_lora.setEnabled(has_patch)
+        self._bn(
+            self._sw_lora.toggled,
+            c,
+            "vtuber_lora_enabled",
+            lambda: self._sw_lora.isChecked() if self._sw_lora.isEnabled() else c.vtuber_lora_enabled,
+        )
+        self._row_lora = c2.add_row(
+            "VTuber 日文口語補丁",
+            self._sw_lora,
+            "掛載 patches/vtuber_jp/（更自然台灣口語與人名保留）" if has_patch else "未偵測到 patches/vtuber_jp/ 補丁檔",
+            clickable_toggle=self._sw_lora if has_patch else None,
+        )
+
         self._co = AutoRefreshComboBox(self.refresh_ollama_models)
         self._co.setFixedWidth(244)
         self._co.currentIndexChanged.connect(self._chg)
@@ -339,18 +381,47 @@ class SettingsWindow(QWidget):
 
         lay.addSpacing(4)
         c2 = self._sec(lay, "視窗追蹤與互動")
-        toggles = []
-        for title, sub, k in (
-            ("自動追蹤影片視窗", "字幕自動跟隨瀏覽器或影片播放器移動與縮放", "auto_track_chrome"),
-            ("鎖定在影片中央下方", "自動辨識一般／劇院／全螢幕並貼齊影片底部", "lock_video_bottom_center"),
-            ("切離影片視窗自動隱藏", "跳離影片分頁、播放器或遊戲視窗時瞬間隱藏清空", "hide_when_not_watching"),
-            ("鎖定字幕點擊穿透", "開啟後滑鼠直接穿透至後方影片（Alt+L 切換）", "click_through"),
-        ):
-            sw = ToggleSwitch(getattr(c, k))
-            self._bn(sw.toggled, c, k, sw.isChecked)
-            c2.add_row(title, sw, sub, clickable_toggle=sw)
-            toggles.append(sw)
-        self._lv, self._ct = toggles[1], toggles[3]
+        sw_tr = ToggleSwitch(c.auto_track_chrome)
+        self._bn(sw_tr.toggled, c, "auto_track_chrome", sw_tr.isChecked)
+        c2.add_row("自動追蹤影片視窗", sw_tr, "字幕自動跟隨瀏覽器或影片播放器移動與縮放", clickable_toggle=sw_tr)
+
+        self._lv = ToggleSwitch(False)
+        self._lv.setEnabled(False)
+        self._bn(
+            self._lv.toggled,
+            c,
+            "lock_video_bottom_center",
+            lambda: self._lv.isChecked() if self._lv.isEnabled() else c.lock_video_bottom_center,
+        )
+        self._btn_ext = QPushButton("安裝擴充")
+        self._btn_ext.setObjectName("extBtn")
+        self._btn_ext.setFixedHeight(24)
+        self._btn_ext.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_ext.setToolTip("開啟 extension 資料夾與 3 步免費安裝說明")
+        self._btn_ext.clicked.connect(self._open_extension_folder)
+        lv_ctrl = QWidget()
+        lv_ctrl.setStyleSheet("background:transparent;")
+        lv_hl = QHBoxLayout(lv_ctrl)
+        lv_hl.setContentsMargins(0, 0, 0, 0)
+        lv_hl.setSpacing(8)
+        lv_hl.addWidget(self._btn_ext)
+        lv_hl.addWidget(self._lv)
+        self._row_lv = c2.add_row(
+            "鎖定在影片中央下方",
+            lv_ctrl,
+            "未偵測到擴充功能（目前為手動拖曳模式）",
+            clickable_toggle=self._lv,
+        )
+        self._lv_sub = self._row_lv.subtitle_label
+
+        sw_hd = ToggleSwitch(c.hide_when_not_watching)
+        self._bn(sw_hd.toggled, c, "hide_when_not_watching", sw_hd.isChecked)
+        c2.add_row("切離無影片分頁自動隱藏", sw_hd, "開：切到首頁／無影片分頁立即隱藏清空；關：切換分頁仍保持顯示", clickable_toggle=sw_hd)
+
+        self._ct = ToggleSwitch(c.click_through)
+        self._bn(self._ct.toggled, c, "click_through", self._ct.isChecked)
+        c2.add_row("鎖定字幕點擊穿透", self._ct, "開啟後滑鼠直接穿透至後方影片（Alt+L 切換）", clickable_toggle=self._ct)
+        self.set_extension_connected(False)
 
         lay.addSpacing(4)
         c3 = self._sec(lay, "字體大小與底部留白")
@@ -436,9 +507,13 @@ class SettingsWindow(QWidget):
             self._dot.set_state("error")
             self._st_main.setText("發生異常")
             self._st_tel.setText(text)
-        elif "下載" in text:
+        elif "下載" in text or "套用更新" in text:
             self._dot.set_state("paused")
-            self._st_main.setText("正在下載檔案，請稍候...")
+            self._st_main.setText("正在更新程式，請稍候..." if "更新" in text else "正在下載檔案，請稍候...")
+            self._st_tel.setText(text)
+        elif "更新完成" in text:
+            self._dot.set_state("live")
+            self._st_main.setText("更新完成，準備重啟")
             self._st_tel.setText(text)
         elif any(k in text for k in ("載入", "啟動內建", "準備內建", "切換(")):
             self._dot.set_state("paused")
@@ -466,19 +541,82 @@ class SettingsWindow(QWidget):
         else:
             self._st_tel.setText(text)
 
+    def show_update_available(self, info) -> None:
+        self._update_info = info
+        self._btn_upd.setText(f"更新 {info.tag}")
+        notes = (getattr(info, "notes", "") or "").strip()
+        if len(notes) > 400:
+            notes = notes[:397].rstrip() + "..."
+        tip = f"{getattr(info, 'name', '') or info.tag}\n{notes}".strip() if notes else f"點擊更新至 {info.tag}"
+        self._btn_upd.setToolTip(tip)
+        self._btn_upd.setEnabled(True)
+        self._btn_upd.setVisible(True)
+
+    def reset_update_button(self) -> None:
+        if self._update_info is not None:
+            self._btn_upd.setText(f"更新 {self._update_info.tag}")
+            self._btn_upd.setEnabled(True)
+            self._btn_upd.setVisible(True)
+
+    def _on_update_clicked(self) -> None:
+        info = self._update_info
+        if info is None:
+            return
+        if not getattr(info, "update_zip_url", ""):
+            url = getattr(info, "html_url", "")
+            if url:
+                webbrowser.open(url)
+            return
+        self._btn_upd.setEnabled(False)
+        self._btn_upd.setText("更新中...")
+        self.update_requested.emit(info)
+
+    def _open_extension_folder(self) -> None:
+        ext_dir = BASE_DIR / "extension"
+        guide = ext_dir / "安裝說明.txt"
+        try:
+            if ext_dir.is_dir():
+                os.startfile(str(ext_dir))
+        except Exception:
+            pass
+        try:
+            if guide.is_file():
+                os.startfile(str(guide))
+        except Exception:
+            pass
+
+    @_gd
+    def set_extension_connected(self, connected: bool) -> None:
+        conn = bool(connected)
+        if self._ext_connected is conn:
+            return
+        self._ext_connected = conn
+        self._lv.setEnabled(conn)
+        self._lv.setChecked(bool(self.config.lock_video_bottom_center) if conn else False)
+        self._lv.setCursor(Qt.CursorShape.PointingHandCursor if conn else Qt.CursorShape.ArrowCursor)
+        self._row_lv.setCursor(Qt.CursorShape.PointingHandCursor if conn else Qt.CursorShape.ArrowCursor)
+        if self._lv_sub is not None:
+            self._lv_sub.setText(
+                "已連線瀏覽器擴充功能 · 1px 精準鎖定影片底部"
+                if conn
+                else "未偵測到擴充功能（目前為手動拖曳模式）"
+            )
+        self._btn_ext.setVisible(not conn)
+
     @_gd
     def set_click_through_checked(self, v: bool) -> None:
         self._ct.setChecked(v)
 
     @_gd
     def sync_profiles_from_config(self) -> None:
-        self._lv.setChecked(self.config.lock_video_bottom_center)
+        self._lv.setChecked(bool(self.config.lock_video_bottom_center) if self._lv.isEnabled() else False)
         for sp, pf, k in self._ps:
             sp.setValue(getattr(pf, k))
 
     def _sync_backend(self) -> None:
         bk = self._sg_bk.current_data()
         self._tr_card.set_row_visible(self._row_emb, bk == "embedded")
+        self._tr_card.set_row_visible(self._row_lora, bk == "embedded")
         self._tr_card.set_row_visible(self._row_ol, bk == "ollama")
         for r in self._rows_cl:
             self._tr_card.set_row_visible(r, bk == "cloud_api")

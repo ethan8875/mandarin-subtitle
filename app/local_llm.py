@@ -19,6 +19,8 @@ from app.config import BASE_DIR
 
 LLAMA_DIR = BASE_DIR / "bin" / "llama"
 LLAMA_SERVER_EXE = LLAMA_DIR / "llama-server.exe"
+PATCHES_DIR = BASE_DIR / "patches"
+VTUBER_PATCH_PATH = PATCHES_DIR / "vtuber_jp" / "vtuber_tw_lora.gguf"
 EMBEDDED_MODEL_FILENAME = "qwen3-4b-instruct-2507-q4_K_M.gguf"
 EMBEDDED_MODEL_PATH = BASE_DIR / "models" / EMBEDDED_MODEL_FILENAME
 EMBEDDED_MODEL_URL = (
@@ -28,6 +30,15 @@ EMBEDDED_MODEL_URL = (
 EMBEDDED_MODEL_LABEL = "qwen3:4b (內建)"
 _GITHUB_RELEASES_API = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=10"
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+_UNUSED_LLAMA_DLLS = frozenset({
+    "llama-bench-impl.dll",
+    "llama-batched-bench-impl.dll",
+    "llama-cli-impl.dll",
+    "llama-completion-impl.dll",
+    "llama-fit-params-impl.dll",
+    "llama-perplexity-impl.dll",
+    "llama-quantize-impl.dll",
+})
 
 
 def is_embedded_ready() -> tuple[bool, bool]:
@@ -35,6 +46,11 @@ def is_embedded_ready() -> tuple[bool, bool]:
     has_exe = LLAMA_SERVER_EXE.is_file()
     has_model = EMBEDDED_MODEL_PATH.is_file() and EMBEDDED_MODEL_PATH.stat().st_size > 100 * 1024 * 1024
     return has_exe, has_model
+
+
+def is_vtuber_patch_available() -> bool:
+    """檢查 patches/vtuber_jp/vtuber_tw_lora.gguf 是否存在且大於 1 MB。"""
+    return VTUBER_PATCH_PATH.is_file() and VTUBER_PATCH_PATH.stat().st_size > 1024 * 1024
 
 
 def _find_free_port(preferred: int = 18434) -> int:
@@ -106,7 +122,8 @@ def ensure_llama_server(on_status=None) -> Path:
         with zipfile.ZipFile(zip_path) as zf:
             for info in zf.infolist():
                 name = Path(info.filename).name
-                if name == "llama-server.exe" or name.lower().endswith(".dll"):
+                low = name.lower()
+                if name == "llama-server.exe" or (low.endswith(".dll") and low not in _UNUSED_LLAMA_DLLS):
                     with zf.open(info) as src, open(LLAMA_DIR / name, "wb") as dst:
                         shutil.copyfileobj(src, dst)
     finally:
@@ -150,11 +167,16 @@ class EmbeddedLLMServer:
         self._log_file = Path(tempfile.gettempdir()) / "livejp_llama_server.log"
         self._port: int = 18434
         self._url: str = ""
+        self._active_lora: str = ""
         atexit.register(self.stop)
 
     @property
     def base_url(self) -> str:
         return self._url
+
+    @property
+    def active_lora(self) -> str:
+        return self._active_lora
 
     def is_alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None and self._check_health(timeout=0.5)
@@ -178,9 +200,10 @@ class EmbeddedLLMServer:
                 except Exception:
                     pass
 
-    def start(self, on_status=None) -> str:
+    def start(self, on_status=None, lora_path: Path | None = None) -> str:
         with self._lock:
-            if self.is_alive():
+            target = str(Path(lora_path)) if (lora_path and Path(lora_path).is_file()) else ""
+            if self.is_alive() and self._active_lora == target:
                 return self._url
             self._stop_locked()
             exe = ensure_llama_server(on_status)
@@ -188,7 +211,7 @@ class EmbeddedLLMServer:
             self._port = _find_free_port(18434)
             self._url = f"http://127.0.0.1:{self._port}"
             if on_status:
-                on_status("啟動內建翻譯引擎 (Qwen3-4B)...")
+                on_status("啟動內建翻譯引擎 (Qwen3-4B + VTuber 補丁)..." if target else "啟動內建翻譯引擎 (Qwen3-4B)...")
             cmd = [
                 str(exe),
                 "-m", str(model),
@@ -200,6 +223,8 @@ class EmbeddedLLMServer:
                 "--flash-attn", "on",
                 "--no-webui",
             ]
+            if target:
+                cmd.extend(["--lora", target])
             with open(self._log_file, "wb") as lf:
                 self._proc = subprocess.Popen(
                     cmd,
@@ -217,8 +242,10 @@ class EmbeddedLLMServer:
                     except Exception:
                         pass
                     self._proc = None
+                    self._active_lora = ""
                     raise RuntimeError(f"內建翻譯引擎啟動失敗: {err.strip() or '未知錯誤'}")
                 if self._check_health(timeout=0.5):
+                    self._active_lora = target
                     threading.Thread(target=self._warmup, daemon=True).start()
                     return self._url
                 time.sleep(0.15)
@@ -242,7 +269,7 @@ class EmbeddedLLMServer:
                     pass
 
     def _stop_locked(self) -> None:
-        p, self._proc = self._proc, None
+        p, self._proc, self._active_lora = self._proc, None, ""
         if p is not None:
             try:
                 if p.poll() is None:

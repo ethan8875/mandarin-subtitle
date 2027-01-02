@@ -1,11 +1,10 @@
 """電影／廣播級雙語懸浮字幕視窗：三段式柔影描邊、防跳動固定槽位、極簡磨砂膠囊手把。"""
 from __future__ import annotations
 
-import ctypes, re, time
+import ctypes, re
 from PySide6.QtCore import QPoint as Pt, QRectF, QSize, Qt as Q, Signal
 from PySide6.QtGui import QColor as C, QCursor, QFont, QFontMetricsF, QPainter as P, QPainterPath as PP, QPen, QTextLayout, QTextOption
 from PySide6.QtWidgets import QApplication as App, QSizeGrip, QSizePolicy as SP, QVBoxLayout, QWidget
-from app.window_tracker import detect_chrome_layout_mode
 
 _u, _AA, _TAA = ctypes.windll.user32, P.RenderHint.Antialiasing, P.RenderHint.TextAntialiasing
 _LB, _NB = Q.MouseButton.LeftButton, Q.MouseButton.NoButton
@@ -166,8 +165,9 @@ class OverlayWindow(QWidget):
         s = self
         s.config, s._items = config, []
         s._fs = s._rsz = s._hovered = False
-        s._drag_offset = s._win = s._pend = None
-        s._lay, s._hits, s._tc = "standard", 0, 0.0
+        s._drag_offset = s._win = None
+        s._tracked_w = 0
+        s._anchor_bottom = None
         WT = Q.WindowType
         s.setWindowFlags(WT.FramelessWindowHint | WT.WindowStaysOnTopHint | WT.Tool)
         s.setAttribute(Q.WidgetAttribute.WA_TranslucentBackground)
@@ -213,6 +213,8 @@ class OverlayWindow(QWidget):
 
     def apply_config(self, cfg) -> None:
         self.config = cfg
+        if not cfg.lock_video_bottom_center:
+            self._tracked_w = 0
         self.set_click_through(cfg.click_through, False)
         self._rnd()
         self.update()
@@ -277,49 +279,56 @@ class OverlayWindow(QWidget):
             for i, it in enumerate(self._items):
                 a = 1.0 if i == n - 1 else (0.70 if i == n - 2 else 0.65)
                 push(it.jp, it.zh, a, i == n - 1)
+        if c.lock_video_bottom_center and self._tracked_w > 0:
+            target_w = max(280, self._tracked_w)
+        elif self._win is not None and c.auto_track_chrome:
+            _, _, ww, _, _, _ = self._wr(self._win)
+            target_w = min(max(280, p.width), max(280, ww - 24))
+        else:
+            target_w = max(280, p.width)
         self._gd(lambda: (
-            self.setFixedWidth(max(280, p.width)), self._sw.set_content(ls, c.font_family),
+            self.setFixedWidth(target_w), self._sw.set_content(ls, c.font_family),
             self.adjustSize(), self.setMinimumWidth(280), self.setMaximumWidth(16777215), self._pc(),
         ))
+        if self._anchor_bottom is not None and self._drag_offset is None:
+            ny = max(6, self._anchor_bottom - self.height())
+            if self.y() != ny:
+                self.move(self.x(), ny)
 
-    def apply_tracked_window(self, win) -> None:
+    def apply_tracked_window(self, win, ext_rect=None) -> None:
         s, c = self, self.config
         s._win = win
         if not win or not c.auto_track_chrome or s._drag_offset is not None or App.mouseButtons() != _NB:
             return
-        mc = win.is_fullscreen != s._fs
-        s._fs = win.is_fullscreen
+        ext_ok = ext_rect is not None and getattr(ext_rect, "width", 0) > 0 and getattr(ext_rect, "height", 0) > 0
+        is_fs = bool(win.is_fullscreen or (ext_ok and getattr(ext_rect, "is_fullscreen", False)))
+        mc = is_fs != s._fs
+        s._fs = is_fs
         p = s.active_profile()
-        wl, wt, ww, wh, wb, dpr = s._wr(win)
-        lk = c.lock_video_bottom_center
-        if lk and not win.is_fullscreen and ww >= 1020 and (now := time.monotonic()) - s._tc >= 1.0:
-            s._tc = now
-            if (det := detect_chrome_layout_mode(win, dpr)) is not None:
-                if det == s._lay:
-                    s._pend, s._hits = None, 0
-                elif det == s._pend:
-                    s._hits += 1
-                    if s._hits >= 2:
-                        s._lay, s._pend, s._hits = det, None, 0
-                else:
-                    s._pend, s._hits = det, 1
-        std = lk and not win.is_fullscreen and s._lay == "standard" and ww >= 1020
-        vw = max(480, ww - 454) if std else ww
-        tw = min(max(280, p.width), max(280, vw - (32 if std else 24)))
-        if abs(s.width() - tw) > 4 or mc:
-            s._gd(lambda: (s.resize(tw, s.height()), s._rnd()))
-        h = s.height()
-        if lk:
-            if win.is_fullscreen:
-                cx, ty = wl + ww // 2, wb - h - 28
-            elif std:
-                cx, ty = wl + 24 + vw // 2, min(wb - 36, wt + 132 + int(vw * 9 / 16)) - h - 12
-            else:
-                cx, ty = wl + ww // 2, (wt + int(wh * 0.865) if wh > 500 else wb - 24) - h - 12
+        wl, wt, ww, wh, wb, _ = s._wr(win)
+
+        if c.lock_video_bottom_center and ext_ok:
+            vw = max(320, ext_rect.width)
+            tw = min(max(280, p.width), max(280, vw - 24))
+            s._tracked_w = tw
+            if s.width() != tw or mc:
+                s._gd(lambda: (s.resize(tw, s.height()), s._rnd()))
+            h = s.height()
+            cx = ext_rect.left + vw // 2
+            s._anchor_bottom = ext_rect.top + ext_rect.height
+            ty = max(ext_rect.top + 6, s._anchor_bottom - h)
         else:
-            cx, ty = wl + int(ww * p.offset_x_ratio), wb - h - p.bottom_margin
-        tx, ty = cx - s.width() // 2, max(wt + 6, ty)
-        if abs(s.x() - tx) > 3 or abs(s.y() - ty) > 3:
+            s._tracked_w = 0
+            tw = min(max(280, p.width), max(280, ww - 24))
+            if s.width() != tw or mc:
+                s._gd(lambda: (s.resize(tw, s.height()), s._rnd()))
+            h = s.height()
+            cx = wl + int(ww * p.offset_x_ratio)
+            s._anchor_bottom = wb - p.bottom_margin
+            ty = max(wt + 6, s._anchor_bottom - h)
+
+        tx = cx - s.width() // 2
+        if s.x() != tx or s.y() != ty:
             s.move(tx, ty)
 
     def _sg(self) -> None:
@@ -343,6 +352,8 @@ class OverlayWindow(QWidget):
         if self._drag_offset is not None:
             self._drag_offset = None
             self.config.lock_video_bottom_center = False
+            self._tracked_w = 0
+            self._anchor_bottom = self.y() + self.height()
             self._sg()
 
     def paintEvent(self, _) -> None:

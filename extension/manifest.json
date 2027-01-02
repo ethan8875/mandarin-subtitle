@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "LiveJP Caption — 影片精準定位橋接",
+  "version": "1.0.0",
+  "description": "僅於 YouTube 與 Twitch 讀取影片播放器 1px 精準座標並傳送給本機 LiveJP Caption 懸浮字幕（零敏感權限、不存取其他網站）。",
+  "permissions": [],
+  "host_permissions": [
+    "http://127.0.0.1:18435/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://www.twitch.tv/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

@@ -5,7 +5,7 @@ from datetime import datetime
 import queue,re,threading,time
 from app.asr import WhisperASR
 from app.audio_capture import ChromeAudioCapture,LoopbackAudioCapture
-from app.local_llm import get_embedded_server
+from app.local_llm import VTUBER_PATCH_PATH,get_embedded_server,is_vtuber_patch_available
 from app.translator import OllamaTranslator
 from app.vad import AdaptiveVADSegmenter
 _JA,_CJK,_EN,_NP=re.compile(r"[\u3040-\u309F\u30A0-\u30FF]"),re.compile(r"[\u4E00-\u9FFF]"),re.compile(r"[A-Za-z]{2,}"),re.compile(r"[\W_]+")
@@ -49,6 +49,7 @@ class CaptionPipeline:
   if paused:s.vad.reset();s._drn();s._pc=None;s._last_final_jp_at=("",0.);s.on_status("已暫停")
   else:s.on_status("運行中")
  def apply_config(s,cfg):
+  prev_lora=s.config.vtuber_lora_enabled
   s.config=cfg;s.vad.set_speed("balanced");s.vad.set_threshold(cfg.vad_threshold);s.vad.set_silence_sec(cfg.vad_silence_sec)
   s.asr.filter_singing_hallucinations=cfg.filter_singing_hallucinations
   if (t:=s._resolve_target_model())!=s.asr.model_name:
@@ -62,7 +63,9 @@ class CaptionPipeline:
   for k,a in (("backend","translator_backend"),("model","ollama_model"),("cloud_api_key","cloud_api_key"),("cloud_api_model","cloud_api_model"),("disable_thinking","disable_thinking"),("retroactive_refine","retroactive_refine"),("glossary_enabled","glossary_enabled")):setattr(tr,k,getattr(cfg,a))
   tr.context_size=max(0,cfg.context_sentences);tr.base_url,tr.cloud_api_url=cfg.ollama_url.rstrip("/"),cfg.cloud_api_url.rstrip("/")
   if prev_bk=="embedded" and tr.backend!="embedded":get_embedded_server().stop();tr.embedded_url=""
-  elif tr.backend=="embedded" and s._run:s._lev.set()
+  elif tr.backend=="embedded":
+   if prev_lora!=cfg.vtuber_lora_enabled:get_embedded_server().stop();tr.embedded_url=""
+   if s._run:s._lev.set()
   if tr._h.maxlen!=(ml:=max(2,tr.context_size)):tr._h=deque(tr._h,maxlen=ml)
  def start(s):
   if s._run:return
@@ -167,8 +170,10 @@ class CaptionPipeline:
  def _ensure_embedded(s):
   if s.translator.backend!="embedded":return True
   srv=get_embedded_server()
-  if srv.is_alive() and s.translator.embedded_url:return True
-  try:s.translator.embedded_url=srv.start(s.on_status);return True
+  lora=VTUBER_PATCH_PATH if (s.config.vtuber_lora_enabled and is_vtuber_patch_available()) else None
+  tgt=str(lora) if lora else ""
+  if srv.is_alive() and s.translator.embedded_url and srv._active_lora==tgt:return True
+  try:s.translator.embedded_url=srv.start(s.on_status,lora_path=lora);return True
   except Exception as e:s.on_status(f"內建翻譯失敗:{e}");return False
  def _lloop(s):
   CI=CaptionItem

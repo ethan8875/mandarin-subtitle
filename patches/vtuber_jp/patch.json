@@ -1,0 +1,45 @@
+{
+  "id": "vtuber_jp",
+  "name": "VTuber 日文口語台灣繁中補丁",
+  "description": "針對日本 VTuber 直播口語（雜談、聯動、遊戲實況）以 QLoRA 微調之獨立外掛式 LoRA 補丁，強化台灣繁體中文口語自然度、語氣助詞、ASR 同音字語境解讀與人名保留。",
+  "version": "1.0.0",
+  "file": "vtuber_tw_lora.gguf",
+  "format": "gguf_lora_f16",
+  "size_bytes": 66095328,
+  "recommended_scale": 1.0,
+  "base_model": "Qwen/Qwen3-4B-Instruct-2507",
+  "base_gguf": "qwen3-4b-instruct-2507-q4_K_M.gguf",
+  "train_samples": 2637,
+  "eval_samples": 200,
+  "source_streams": 10,
+  "lora_config": {
+    "r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "epochs": 2,
+    "effective_batch_size": 16,
+    "learning_rate": 0.00015,
+    "lr_scheduler": "cosine",
+    "warmup_ratio": 0.06,
+    "completion_only_loss": true
+  },
+  "training_metrics": {
+    "eval_loss_epoch0": 3.7247,
+    "eval_loss_epoch1": 1.6853,
+    "eval_loss_epoch2": 1.7093,
+    "eval_token_acc_epoch0": 0.5186,
+    "eval_token_acc_epoch1": 0.603,
+    "eval_token_acc_epoch2": 0.6124,
+    "final_train_loss": 1.6281
+  },
+  "created_at": "2027-01-02"
+}

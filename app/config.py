@@ -19,7 +19,7 @@ class AppConfig:
   audio_mode:s="chrome_only";audio_device_index:i|None=None;target_app:s="auto"
   vad_threshold:f=.38;vad_silence_sec:f=.45;filter_singing_hallucinations:b=T
   whisper_model:s="auto";asr_language:s="auto";whisper_device:s="cuda";whisper_compute_type:s="float16"
-  translator_backend:s="embedded";ollama_url:s="http://127.0.0.1:11434";ollama_model:s=_OL
+  translator_backend:s="embedded";ollama_url:s="http://127.0.0.1:11434";ollama_model:s=_OL;vtuber_lora_enabled:b=T
   cloud_api_url:s="https://generativelanguage.googleapis.com/v1beta/openai";cloud_api_key:s="";cloud_api_model:s="gemini-2.5-flash"
   context_sentences:i=2;disable_thinking:b=T;retroactive_refine:b=False
   glossary_dir:s=DEFAULT_GLOSSARY_DIR;glossary_enabled:b=T

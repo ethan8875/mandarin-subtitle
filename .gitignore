@@ -3,6 +3,7 @@
 venv/
 models/
 bin/llama/
+patches/**/*.gguf
 dist/
 __pycache__/
 *.py[cod]
@@ -17,6 +18,7 @@ PROGRESS.md
 研發歷程.md
 可修改地方.txt
 tasks/
+training_cache/
 
 # Excel temporary lock files
 ~$*.xlsx
