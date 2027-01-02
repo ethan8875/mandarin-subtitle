@@ -1,7 +1,7 @@
 {
   "id": "vtuber_jp",
   "name": "VTuber 日文口語台灣繁中補丁",
-  "description": "針對日本 VTuber 直播口語（雜談、聯動、遊戲實況）以 QLoRA 微調之獨立外掛式 LoRA 補丁，強化台灣繁體中文口語自然度、語氣助詞、ASR 同音字語境解讀與人名保留。",
+  "description": "針對日文直播、雜談、多人聯動與遊戲實況口語習慣以 QLoRA 微調之獨立外掛式 LoRA 補丁，強化台灣繁體中文口語自然度、語氣助詞、ASR 同音字語境解讀與專有名詞保留。",
   "version": "1.0.0",
   "file": "vtuber_tw_lora.gguf",
   "format": "gguf_lora_f16",
@@ -42,7 +42,6 @@
     "final_train_loss": 1.6281
   },
   "corpus_tags": {
-    "agencies": {"Hololive JP": 4, "VSPO!": 3, "NIJISANJI": 3},
     "categories": {"zatsudan": 3, "gaming": 5, "collab": 2},
     "covered_tags": [
       "female_voice", "male_voice", "mixed_gender", "high_pitch", "soft_voice",
@@ -54,8 +53,7 @@
       "kansai_heavy", "fast_tsukkomi_short", "multi_party_3plus",
       "moba_lol", "minecraft_sandbox", "rpg_visual_novel",
       "formal_announcement", "general_jp_mix"
-    ],
-    "index_file": "training_cache/CORPUS_INDEX.md"
+    ]
   },
   "created_at": "2027-01-02"
 }
