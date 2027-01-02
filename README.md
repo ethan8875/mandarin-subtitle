@@ -1,4 +1,4 @@
-# Stream Caption (`v3.5.1`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
+# Stream Caption (`v3.5.2`) — 全 Windows 通用直播／影片全地端即時翻譯懸浮字幕
 
 專為 Windows 使用者觀看 **任意瀏覽器（Chrome / Edge / Firefox / Brave 等）與獨立影片播放器（VLC / PotPlayer / MPC / mpv 等）** 日文與英文直播、影片（VTuber 雜談、動畫、日劇、遊戲實況）打造的即時翻譯懸浮字幕桌面應用程式。
 
@@ -6,7 +6,9 @@
 
 ---
 
-## v3.5.1 主要特色
+## v3.5.2 主要特色
+* **`setup.bat` 免手動安裝 Python 3.11（徹底免疫 `WindowsApps` 假執行檔與 Python 3.13～3.15 衝突）**：
+  * 若電腦尚未安裝 Python 3.11/3.12（或已裝最新版 Python 3.13/3.14/3.15），雙擊 `setup.bat` 會自動透過獨立版 `uv` 下載乾淨的獨立 Python 3.11 並極速建置 `.venv`，完全不影響系統原本的 Python 環境，並清楚顯示 `[1/5]`～`[5/5]` 安裝進度與精準錯誤訊息。
 * **正式更名為 `Stream Caption` ＋ 補丁獨立發佈**：
   * 專案更名為 **Stream Caption**（啟動檔為 `Stream_Caption.exe`，老用戶透過自動更新器可無痛相容重啟）；大型選配語言補丁（`VTuber-Patch`）獨立於專屬 Release Tag（[`patch-vtuber-jp-v1`](https://github.com/ethan8875/stream-caption/releases/tag/patch-vtuber-jp-v1)），主程式改版不再重複上傳補丁。
 * **獨立外掛式「日文直播口語補丁」(`patches/vtuber_jp/`)**：
@@ -51,7 +53,7 @@
 
 ## 系統需求
 * **作業系統**：Windows 10 / Windows 11（64-bit，僅擷取 Chrome 音訊需 Windows 10 2004+ / Windows 11）
-* **Python**：Python 3.11 或 3.12（建議安裝 Python 3.11）
+* **Python**：**免手動安裝**（若本機沒有 Python 3.11 / 3.12，或已裝 Python 3.13+，`setup.bat` 會自動準備獨立 Python 3.11，不影響系統原本環境）
 * **GPU（建議）**：NVIDIA 顯卡（支援 CUDA，無顯卡亦可切換 `sensevoice-small` 以 CPU 流暢執行）
 * **翻譯後端（三選一，預設免額外安裝）**：
   * **內建本機（預設，免裝 Ollama）**：首次啟動自動下載 `llama-server` 與 `Qwen3-4B-Instruct`（約 2.4 GB），全離線免費使用
@@ -67,17 +69,17 @@
 
 | 下載檔案 | 適合對象 | `.zip` 下載大小 | 跑完 `setup.bat` | **載完日文模型後總佔用** | 說明 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **`Stream_Caption-v3.5.1-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | `22.4 MB` | 約 `1.25 GB` | **約 `5.2 GB`**<br>（含英文台約 `6.6 GB`） | 內含 `llama-server` Vulkan 引擎，免裝 Ollama，全離線免費。 |
-| **`Stream_Caption-v3.5.1-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | `0.13 MB` | 約 `1.19 GB` | **約 `2.7 GB`**<br>（含英文台約 `4.15 GB`） | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
-| **`Stream_Caption-v3.5.1-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
-| **`Stream_Caption-v3.5.1-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
+| **`Stream_Caption-v3.5.2-Embedded-GPU.zip`**（推薦） | 有獨顯、**不想裝 Ollama** | `22.4 MB` | 約 `1.25 GB` | **約 `5.2 GB`**<br>（含英文台約 `6.6 GB`） | 內含 `llama-server` Vulkan 引擎，免裝 Ollama，全離線免費。 |
+| **`Stream_Caption-v3.5.2-Ollama-Cloud.zip`** | 已裝 Ollama 或只用雲端 API | `0.13 MB` | 約 `1.19 GB` | **約 `2.7 GB`**<br>（含英文台約 `4.15 GB`） | 輕量版，外接本機 Ollama 或 Gemini / Groq API。 |
+| **`Stream_Caption-v3.5.2-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
+| **`Stream_Caption-v3.5.2-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
 
 > **選配外掛補丁（獨立發佈，不隨主程式重傳）**：想強化日文 VTuber 口語翻譯者，可至 **[`patch-vtuber-jp-v1` 獨立補丁頁](https://github.com/ethan8875/stream-caption/releases/tag/patch-vtuber-jp-v1)** 下載 `Stream_Caption-VTuber-Patch-v1.0.0.zip`（`48.3 MB`，解壓 `+63 MB` 放入專案根目錄即可於設定面板一鍵開啟）。
 
 > 進階使用者也可直接 `git clone https://github.com/ethan8875/stream-caption.git`。
 
 ### 2. 一鍵安裝環境
-解壓縮後，雙擊資料夾內的 **`setup.bat`**（需預先安裝 Python 3.11 或 3.12），腳本會自動建立 `.venv` 虛擬環境、安裝所需套件並準備執行檔。
+解壓縮後，雙擊資料夾內的 **`setup.bat`**（**免預先安裝 Python**），腳本會自動準備獨立 Python 3.11、建立 `.venv` 虛擬環境、安裝所需套件並準備執行檔。
 
 ### 3. 啟動程式
 安裝完成後，直接雙擊 **`Stream_Caption.exe`** 即可使用！
