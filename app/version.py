@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 APP_VERSION = "v3.5.1"
-GITHUB_REPO = "ethan8875/mandarin-subtitle"
+GITHUB_REPO = "ethan8875/stream-caption"
 
 _VER_RE = re.compile(r"^[vV]?(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _FALLBACK_RE = re.compile(r"(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?")

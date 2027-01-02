@@ -48,7 +48,7 @@ def test_parse_version() -> None:
     assert parse_version("") == (0, 0, 0, 0)
     assert parse_version("invalid") == (0, 0, 0, 0)
     assert APP_VERSION.startswith("v") and parse_version(APP_VERSION) >= (3, 5, 1, 1)
-    assert GITHUB_REPO == "ethan8875/mandarin-subtitle"
+    assert GITHUB_REPO == "ethan8875/stream-caption"
     assert BUILD_VERSION == APP_VERSION
     print(f"  PASS parse_version: v3.5.0={parse_version('v3.5.0')}, v3.5.0-beta.1={parse_version('v3.5.0-beta.1')}, v3.10.0={parse_version('v3.10.0')}")
 
@@ -80,7 +80,7 @@ def test_check_for_update() -> None:
             "tag_name": "v3.6.0",
             "name": "Stream Caption v3.6.0",
             "body": "- 修正字幕穩定度\n- 加速翻譯",
-            "html_url": "https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.6.0",
+            "html_url": "https://github.com/ethan8875/stream-caption/releases/tag/v3.6.0",
             "assets": [
                 {"name": "Stream_Caption-v3.6.0-Embedded-GPU.zip", "browser_download_url": "https://example.com/full.zip"},
                 {"name": "Stream_Caption-v3.6.0-UpdateOnly.zip", "browser_download_url": "https://example.com/UpdateOnly.zip"},
@@ -97,7 +97,7 @@ def test_check_for_update() -> None:
             "tag_name": "v3.6.1",
             "name": "v3.6.1",
             "body": "hotfix",
-            "html_url": "https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.6.1",
+            "html_url": "https://github.com/ethan8875/stream-caption/releases/tag/v3.6.1",
             "assets": [{"name": "Stream_Caption-v3.6.1-CPU-Laptop.zip", "browser_download_url": "https://example.com/cpu.zip"}],
         }]
         with patch("app.updater.RELEASES_API_URL", api_url):
@@ -243,7 +243,7 @@ def test_settings_window_ui() -> None:
         name="Stream Caption v3.10.0",
         notes="新增即時更新與效能優化",
         update_zip_url="https://example.com/Stream_Caption-v3.10.0-UpdateOnly.zip",
-        html_url="https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.10.0",
+        html_url="https://github.com/ethan8875/stream-caption/releases/tag/v3.10.0",
     )
     sw.show_update_available(info)
     app.processEvents()
@@ -284,7 +284,7 @@ def test_settings_window_ui() -> None:
         name="v3.10.1",
         notes="",
         update_zip_url="",
-        html_url="https://github.com/ethan8875/mandarin-subtitle/releases/tag/v3.10.1",
+        html_url="https://github.com/ethan8875/stream-caption/releases/tag/v3.10.1",
     )
     sw.show_update_available(info_web)
     with patch("app.settings_window.webbrowser.open") as m_open:

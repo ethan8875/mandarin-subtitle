@@ -8,7 +8,7 @@
 
 ## v3.5.1 主要特色
 * **正式更名為 `Stream Caption` ＋ 補丁獨立發佈**：
-  * 專案更名為 **Stream Caption**（啟動檔為 `Stream_Caption.exe`，老用戶透過自動更新器可無痛相容重啟）；大型選配語言補丁（`VTuber-Patch`）獨立於專屬 Release Tag（[`patch-vtuber-jp-v1`](https://github.com/ethan8875/mandarin-subtitle/releases/tag/patch-vtuber-jp-v1)），主程式改版不再重複上傳補丁。
+  * 專案更名為 **Stream Caption**（啟動檔為 `Stream_Caption.exe`，老用戶透過自動更新器可無痛相容重啟）；大型選配語言補丁（`VTuber-Patch`）獨立於專屬 Release Tag（[`patch-vtuber-jp-v1`](https://github.com/ethan8875/stream-caption/releases/tag/patch-vtuber-jp-v1)），主程式改版不再重複上傳補丁。
 * **獨立外掛式「VTuber 日文口語補丁」(`patches/vtuber_jp/`)**：
   * 不動原本的 `Qwen3-4B` 基礎模型，透過 10 場跨三箱公開直播（Hololive / VSPO / 彩虹社）蒸餾訓練出僅 **`63 MB`** 的 LoRA 補丁；200 句未見過考卷 `eval_loss` 自 `3.72 → 1.69`、實機 40 句盲測 Bigram F1 提升 **`+19.1%`**、簡體外洩歸零、日文人名精準保留，並可於設定面板一鍵熱開關。
 * **免費免上架瀏覽器擴充 `extension/`（1px 貼底鎖定 ＋ 切無影片分頁秒隱藏）**：
@@ -63,7 +63,7 @@
 ## 快速安裝與啟動
 
 ### 1. 依電腦規格下載對應版本（含下載與完整空間佔用參考）
-前往 **[Releases 最新版本頁面](https://github.com/ethan8875/mandarin-subtitle/releases/latest)**，依你的電腦挑 **1 個** `.zip` 下載並解壓縮：
+前往 **[Releases 最新版本頁面](https://github.com/ethan8875/stream-caption/releases/latest)**，依你的電腦挑 **1 個** `.zip` 下載並解壓縮：
 
 | 下載檔案 | 適合對象 | `.zip` 下載大小 | 跑完 `setup.bat` | **載完日文模型後總佔用** | 說明 |
 | :--- | :--- | :---: | :---: | :---: | :--- |
@@ -72,9 +72,9 @@
 | **`Stream_Caption-v3.5.1-CPU-Laptop.zip`** | **無 NVIDIA 獨顯**筆電／文書機 | `0.13 MB` | **約 `400 MB`** | **約 `400 MB`** | 跳過 736 MB CUDA DLL，預設 CPU `SenseVoice` ＋ 雲端 API。 |
 | **`Stream_Caption-v3.5.1-UpdateOnly.zip`**（老用戶） | 已安裝舊版者 | **`0.10 MB`** | 免重跑 | **幾乎 +0 MB** | 軟體內建一鍵自動更新用（亦可手動覆蓋，不影響設定與詞庫）。 |
 
-> **選配外掛補丁（獨立發佈，不隨主程式重傳）**：想強化日文 VTuber 口語翻譯者，可至 **[`patch-vtuber-jp-v1` 獨立補丁頁](https://github.com/ethan8875/mandarin-subtitle/releases/tag/patch-vtuber-jp-v1)** 下載 `Stream_Caption-VTuber-Patch-v1.0.0.zip`（`48.3 MB`，解壓 `+63 MB` 放入專案根目錄即可於設定面板一鍵開啟）。
+> **選配外掛補丁（獨立發佈，不隨主程式重傳）**：想強化日文 VTuber 口語翻譯者，可至 **[`patch-vtuber-jp-v1` 獨立補丁頁](https://github.com/ethan8875/stream-caption/releases/tag/patch-vtuber-jp-v1)** 下載 `Stream_Caption-VTuber-Patch-v1.0.0.zip`（`48.3 MB`，解壓 `+63 MB` 放入專案根目錄即可於設定面板一鍵開啟）。
 
-> 進階使用者也可直接 `git clone https://github.com/ethan8875/mandarin-subtitle.git`。
+> 進階使用者也可直接 `git clone https://github.com/ethan8875/stream-caption.git`。
 
 ### 2. 一鍵安裝環境
 解壓縮後，雙擊資料夾內的 **`setup.bat`**（需預先安裝 Python 3.11 或 3.12），腳本會自動建立 `.venv` 虛擬環境、安裝所需套件並準備執行檔。
